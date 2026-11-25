@@ -1,12 +1,14 @@
-import { Router, type Request, type Response } from 'express';
+import express, { Router, type Request, type Response } from 'express';
 
 import type { AuthenticatedUser } from '../../../shared/auth.js';
 import { getRequestId } from '../../middleware/request-context.js';
 import { requireAdministrator, requireAnyPermission } from '../auth/auth.middleware.js';
 import type { AuthService } from '../auth/auth.service.js';
+import { DEFAULT_MAX_SPREADSHEET_SIZE, spreadsheetUpload } from '../pricing/upload.js';
 import {
   createCustomerSchema,
   createCustomerPreRegistrationSchema,
+  customerImportExpectedHashSchema,
   customerExportQuerySchema,
   customerIdSchema,
   customerListQuerySchema,
@@ -21,7 +23,11 @@ function context(res: Response, req: Request) {
   };
 }
 
-export function createCustomersRouter(auth: AuthService, customers: CustomersService): Router {
+export function createCustomersRouter(
+  auth: AuthService,
+  customers: CustomersService,
+  spreadsheetMaxBytes = DEFAULT_MAX_SPREADSHEET_SIZE,
+): Router {
   const router = Router();
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -34,6 +40,37 @@ export function createCustomersRouter(auth: AuthService, customers: CustomersSer
     async (req, res) => {
       const query = customerListQuerySchema.parse(req.query);
       res.status(200).json(await customers.list(query));
+    },
+  );
+
+  router.post(
+    '/import/preview',
+    requireAdministrator(auth),
+    express.raw({ type: 'application/octet-stream', limit: spreadsheetMaxBytes }),
+    async (req, res) => {
+      res
+        .status(200)
+        .json(await customers.previewImport(spreadsheetUpload(req, spreadsheetMaxBytes)));
+    },
+  );
+
+  router.post(
+    '/import/confirm',
+    requireAdministrator(auth),
+    express.raw({ type: 'application/octet-stream', limit: spreadsheetMaxBytes }),
+    async (req, res) => {
+      const expectedFileHash = customerImportExpectedHashSchema.parse(
+        req.header('x-expected-file-hash'),
+      );
+      res
+        .status(201)
+        .json(
+          await customers.confirmImport(
+            expectedFileHash,
+            spreadsheetUpload(req, spreadsheetMaxBytes),
+            context(res, req),
+          ),
+        );
     },
   );
 

@@ -214,12 +214,19 @@ function renderDetail(detail: AdminOrderPriceApprovalDetail): void {
       itemHeader.append(node('span', 'approval-exception-mark', 'Abaixo do mínimo'));
     const range = `${item.priceList.minimumOrderQuantity ?? 'sem mínimo'} a ${item.priceList.maximumOrderQuantity ?? 'sem máximo'}`;
     const context = node('div', 'approval-item-context');
-    const appliedTaxes = item.taxes
-      ? (['pis', 'cofins', 'icms', 'ipi'] as const)
-          .filter((code) => item.taxes![code].selected)
-          .map((code) => `${code.toUpperCase()} ${item.taxes![code].rate}%`)
+    const appliedTaxes = item.taxComponents?.length
+      ? item.taxComponents
+          .map(
+            (component) =>
+              `${component.code}${component.rate ? ` ${component.rate}%` : ''}: ${component.selected ? `${money(component.unitAmount)}${component.includedInPrice ? ' incluído' : ' somado'}` : 'não selecionado'}`,
+          )
           .join(' · ')
-      : '';
+      : item.taxes
+        ? (['pis', 'cofins', 'icms', 'ipi'] as const)
+            .filter((code) => item.taxes![code].selected)
+            .map((code) => `${code.toUpperCase()} ${item.taxes![code].rate}%`)
+            .join(' · ')
+        : '';
     context.append(
       node('span', undefined, `Quantidade: ${quantity(item.quantity)}`),
       node('span', undefined, `Faixa: ${range}`),

@@ -39,7 +39,7 @@ async function start(): Promise<void> {
     passwordService,
     authServiceConfig(config, dummyPasswordHash),
   );
-  const customersService = new CustomersService(new PrismaCustomersRepository(prisma));
+  const customersService = new CustomersService(new PrismaCustomersRepository(prisma), logger);
   const catalogService = new CatalogService(prisma);
   const ordersService = new OrdersService(prisma, {
     quoteTokenSecret: config.SESSION_SECRET,

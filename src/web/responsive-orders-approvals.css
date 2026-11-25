@@ -129,8 +129,12 @@
 }
 
 #s-pedido .order-cart-subtotal {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  width: 220px;
+  min-width: 220px;
+  max-width: min(220px, 50%);
+  margin-left: auto;
+  white-space: nowrap;
+  text-align: right;
 }
 
 #s-pedido .order-cart-tax-options {
@@ -148,6 +152,21 @@
   width: 20px;
   height: 20px;
   flex-basis: 20px;
+}
+
+/* No desktop, os impostos ocupam a largura toda, alinhados à esquerda. */
+@media (min-width: 901px) {
+  #s-pedido .order-cart-controls.has-tax {
+    grid-template-columns: 72px minmax(150px, 190px) minmax(0, 1fr);
+  }
+
+  #s-pedido .order-cart-tax-field {
+    grid-column: 1 / -1;
+  }
+
+  #s-pedido .order-cart-tax-header > label {
+    flex: 1 1 auto;
+  }
 }
 
 .order-cart-top .btn,
@@ -208,6 +227,37 @@
   max-width: 100%;
   overflow-wrap: anywhere;
   text-align: right;
+}
+
+/* Cada grupo da revisão ocupa sua própria linha, sem competir por largura. */
+.order-review-items .order-review-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.order-review-item > *,
+.order-review-item-values {
+  min-width: 0;
+}
+
+.order-review-item-values {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.order-review-item-total {
+  font-size: 12px;
+  font-weight: 800;
+  text-align: right;
+}
+
+.order-review-item-taxes {
+  color: var(--text2);
+  line-height: 1.5;
+  text-align: left;
 }
 
 /* Aprovações e notificações. */
@@ -353,8 +403,11 @@
   }
 
   .order-cart-subtotal {
-    padding: 8px 0 0;
-    text-align: left;
+    width: min(180px, 48%);
+    min-width: min(140px, 48%);
+    max-width: 48%;
+    padding: 0;
+    text-align: right;
   }
 
   #order-drawer .drawer-header,

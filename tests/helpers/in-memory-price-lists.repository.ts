@@ -5,9 +5,11 @@ import type {
   PriceListRecord,
   PriceListsRepository,
   PriceListVersionRecord,
+  PersistedPriceListImportSummary,
   UpdatePriceListRecordInput,
 } from '../../src/server/modules/price-lists/price-lists.types.js';
 import { AppError } from '../../src/server/errors/app-error.js';
+import { taxComponentsForItem } from '../../src/server/modules/price-lists/price-list-import-analysis.js';
 
 export const listClass = {
   id: '30000000-0000-4000-8000-000000000001',
@@ -69,7 +71,16 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
   readonly versionItems = new Map<string, ImportPriceListVersionInput['items']>();
   readonly products = new Map<
     string,
-    { code: string; description: string; reference: string | null; unit: string | null }
+    {
+      code: string;
+      description: string;
+      reference: string | null;
+      unit: string | null;
+      technicalInformation?: string | null;
+      currentImageId?: string | null;
+      currentImageSourceSha256?: string | null;
+      currentImageOrigin?: string | null;
+    }
   >();
   failNextImportAfterWrite = false;
 
@@ -106,6 +117,23 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
     );
   }
 
+  async findProductsByCodes(codes: string[]) {
+    return codes.flatMap((code) => {
+      const product = this.products.get(code);
+      return product
+        ? [
+            {
+              code,
+              technicalInformation: product.technicalInformation ?? null,
+              currentImageId: product.currentImageId ?? null,
+              currentImageSourceSha256: product.currentImageSourceSha256 ?? null,
+              currentImageOrigin: product.currentImageOrigin ?? null,
+            },
+          ]
+        : [];
+    });
+  }
+
   async listVersionItems(
     versionId: string,
     query: { search: string; page: number; pageSize: number },
@@ -127,13 +155,34 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
         minimumPrice: 'minimumPrice' in item ? { toString: () => String(item.minimumPrice) } : null,
         normalPrice: 'normalPrice' in item ? { toString: () => String(item.normalPrice) } : null,
         reference: 'reference' in item ? item.reference : null,
+        technicalInformation:
+          'technicalInformation' in item ? (item.technicalInformation ?? null) : null,
         unitPrice: 'unitPrice' in item ? { toString: () => String(item.unitPrice) } : null,
+        commerciallyAvailable:
+          'commerciallyAvailable' in item ? (item.commerciallyAvailable ?? null) : null,
         pisRate: { toString: () => String('pisRate' in item ? item.pisRate : 0) },
         cofinsRate: { toString: () => String('cofinsRate' in item ? item.cofinsRate : 0) },
         ipiRate: 'ipiRate' in item ? { toString: () => String(item.ipiRate) } : null,
         ipiIncluded: 'ipiIncluded' in item ? item.ipiIncluded : null,
         icmsRate: { toString: () => String('icmsRate' in item ? item.icmsRate : 0) },
         sourceRow: item.sourceRow,
+        versionImage: null,
+        taxComponents:
+          'taxComponents' in item
+            ? (item.taxComponents ?? []).map((component) => ({
+                code: component.code,
+                calculationMode: component.calculationMode,
+                rate: component.rate === null ? null : String(component.rate),
+                sourceUnitAmount:
+                  component.sourceUnitAmount === null ? null : String(component.sourceUnitAmount),
+                sourceTaxBase:
+                  component.sourceTaxBase === null ? null : String(component.sourceTaxBase),
+                includedInPrice: component.includedInPrice,
+                sourceLabel: component.sourceLabel,
+                sourceColumn: component.sourceColumn,
+                displayOrder: component.displayOrder,
+              }))
+            : [],
       })),
     };
   }
@@ -141,7 +190,7 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
   async importVersion(
     input: ImportPriceListVersionInput,
     context: PriceListMutationContext,
-  ): Promise<PriceListVersionRecord> {
+  ): Promise<PersistedPriceListImportSummary> {
     if (await this.findVersionByHash(input.list.id, input.upload.fileHash)) {
       throw new AppError(
         409,
@@ -174,7 +223,15 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
       this.versions.push(version);
       list.versions.unshift(version);
       list.activeVersionId = version.id;
-      this.versionItems.set(version.id, structuredClone(input.items));
+      this.versionItems.set(
+        version.id,
+        structuredClone(
+          input.items.map((item) => ({
+            ...item,
+            taxComponents: taxComponentsForItem(item, input.taxPolicy),
+          })),
+        ),
+      );
       if (input.list.type === 'STANDALONE_PRODUCT') {
         for (const item of input.items) {
           if (!('unitPrice' in item)) continue;
@@ -184,6 +241,19 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
             description: item.description || item.code,
             reference: item.reference || null,
             unit: current?.unit ?? null,
+            ...((item.technicalInformation ?? current?.technicalInformation)
+              ? {
+                  technicalInformation:
+                    item.technicalInformation ?? current?.technicalInformation ?? null,
+                }
+              : {}),
+            ...(current?.currentImageId
+              ? {
+                  currentImageId: current.currentImageId,
+                  currentImageSourceSha256: current.currentImageSourceSha256 ?? null,
+                  currentImageOrigin: current.currentImageOrigin ?? null,
+                }
+              : {}),
           });
         }
       }
@@ -192,7 +262,23 @@ export class InMemoryPriceListsRepository implements PriceListsRepository {
         this.failNextImportAfterWrite = false;
         throw new Error('Falha simulada durante a transação.');
       }
-      return version;
+      const taxComponentCount = input.items.reduce(
+        (total, item) => total + ('taxComponents' in item ? (item.taxComponents?.length ?? 4) : 4),
+        0,
+      );
+      return {
+        version,
+        unavailableItemCount: input.items.filter(
+          (item) => 'commerciallyAvailable' in item && item.commerciallyAvailable === false,
+        ).length,
+        taxComponentCount,
+        images: {
+          createdCount: input.imageAnalysis.prepared.length,
+          reusedCount: 0,
+          preservedCurrentCount: input.imageAnalysis.summary.keptCurrentCount,
+          incompatibleCount: input.imageAnalysis.summary.incompatibleCount,
+        },
+      };
     } catch (error) {
       this.versions.splice(this.versions.indexOf(version), 1);
       list.versions.splice(list.versions.indexOf(version), 1);

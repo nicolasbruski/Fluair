@@ -60,7 +60,7 @@ const initialCustomers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000001',
     code: 'C01619',
     legalName: 'Expresso Figueiredo',
-    cnpj: '12345678000190',
+    taxId: '04252011000110',
     city: 'São Paulo',
     state: 'SP',
     segment: 'FROTISTA',
@@ -78,7 +78,7 @@ const initialCustomers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000002',
     code: 'C00722',
     legalName: 'Lider Sul Ltda',
-    cnpj: null,
+    taxId: null,
     city: 'Curitiba',
     state: 'PR',
     segment: 'POSTO DE SERVICO',
@@ -96,7 +96,7 @@ const initialCustomers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000003',
     code: 'C01842',
     legalName: 'M C Freimuth Ltda',
-    cnpj: null,
+    taxId: null,
     city: null,
     state: null,
     segment: 'AUTO-PECAS',
@@ -276,7 +276,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
         id: '10000000-0000-4000-8000-000000000004',
         code: input.code?.toUpperCase() ?? '',
         legalName: input.legalName ?? '',
-        cnpj: input.cnpj?.replace(/\D/g, '') || null,
+        taxId: input.taxId?.replace(/[./-]/g, '') || null,
         city: input.city || null,
         state: input.state?.toUpperCase() || null,
         segment: input.segment || null,
@@ -311,7 +311,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
               ...customer,
               code: input.code?.toUpperCase() ?? customer.code,
               legalName: input.legalName ?? customer.legalName,
-              cnpj: input.cnpj?.replace(/\D/g, '') || null,
+              taxId: input.taxId?.replace(/[./-]/g, '') || null,
               city: input.city || null,
               state: input.state?.toUpperCase() || null,
               segment: input.segment || null,
@@ -471,13 +471,13 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ data: { restored, draft: orderDraft } }),
+        body: JSON.stringify({ data: { restored, drafts: orderDraft ? [orderDraft] : [] } }),
       });
     }
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ data: { draft: orderDraft } }),
+      body: JSON.stringify({ data: { drafts: orderDraft ? [orderDraft] : [] } }),
     });
   });
   await page.route('**/api/v1/orders/catalog**', (route) =>
@@ -510,7 +510,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   await expect(screen).toBeVisible();
   await expect(screen.locator('#customers-body .customer-row')).toHaveCount(3);
   await expect(screen.getByText('Clientes cadastrados')).toHaveCount(0);
-  await expect(screen.getByRole('columnheader', { name: 'CNPJ' })).toBeVisible();
+  await expect(screen.getByRole('columnheader', { name: 'CPF/CNPJ' })).toBeVisible();
   await expect(screen.getByRole('columnheader', { name: 'Cidade' })).toBeVisible();
   await expect(screen.getByRole('columnheader', { name: 'UF' })).toBeVisible();
   await expect(screen.getByText('Expresso Figueiredo')).toBeVisible();
@@ -529,7 +529,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
       ),
     )
     .toBe(true);
-  await expect(firstCustomerRow).toContainText('12.345.678/0001-90');
+  await expect(firstCustomerRow).toContainText('04.252.011/0001-10');
   await expect(firstCustomerRow).toContainText('São Paulo');
   await expect(firstCustomerRow).toContainText('SP');
   await expect
@@ -553,7 +553,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
     'aria-selected',
     'true',
   );
-  await expect(linksModal.getByText('12.345.678/0001-90')).toBeVisible();
+  await expect(linksModal.getByText('04.252.011/0001-10')).toBeVisible();
   await expect(linksModal.getByText('São Paulo')).toBeVisible();
   const informationModalHeight = await linksModal
     .locator('.customer-links-modal')
@@ -637,7 +637,9 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   );
   await expect(page.locator('#pedidoClienteTriggerLabel')).toHaveText('Lider Sul Ltda');
   await expect(page.locator('#pedidoItems')).toContainText('KIT DE FREIO');
-  await expect(page.locator('#order-saved-draft')).toContainText('Expresso Figueiredo');
+  await expect(
+    page.getByRole('button', { name: /Retomar pedido de Expresso Figueiredo/ }),
+  ).toBeVisible();
   expect(lastSavedCustomerId).toBe(initialCustomers[0]!.id);
 
   await page.goto('/clientes');
@@ -653,7 +655,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(screen.getByRole('button', { name: '+ Adicionar cliente' })).toBeVisible();
   await expect(screen.locator('#customers-search')).toBeVisible();
-  await expect(firstCustomerRow.locator('[data-label="CNPJ"]')).toBeVisible();
+  await expect(firstCustomerRow.locator('[data-label="CPF/CNPJ"]')).toBeVisible();
   await expect(firstCustomerRow.locator('[data-label="Cidade"]')).toBeVisible();
   await expect(firstCustomerRow.locator('[data-label="UF"]')).toBeVisible();
   await expect
@@ -684,7 +686,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   const downloadPath = await download.path();
   expect(downloadPath).not.toBeNull();
   const csv = await readFile(downloadPath!, 'utf8');
-  expect(csv).toContain('"Código";"Razão Social";"CNPJ";"Cidade";"Estado";"Classe";"Segmento"');
+  expect(csv).toContain('"Código";"Razão Social";"CPF/CNPJ";"Cidade";"Estado";"Classe";"Segmento"');
   expect(csv).toContain('"Implementador";"Frotista"');
   await expect(screen.getByText('1 cliente exportado.')).toBeVisible();
   expect(exportedClassId).toBe(customerClasses.implementer.id);
@@ -695,8 +697,8 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   await expect(formModal).toHaveClass(/open/);
   await formModal.getByLabel('Código').fill('c02000');
   await formModal.getByLabel('Razão social').fill('Cliente Novo Ltda');
-  await formModal.getByLabel('CNPJ').fill('12345678000190');
-  await expect(formModal.getByLabel('CNPJ')).toHaveValue('12.345.678/0001-90');
+  await formModal.getByLabel('CPF/CNPJ').fill('00000000e08g12');
+  await expect(formModal.getByLabel('CPF/CNPJ')).toHaveValue('00.000.000/E08G-12');
   await formModal.getByLabel('Cidade').fill('Curitiba');
   await formModal.getByLabel('Estado').fill('pr');
   await expect(formModal.getByLabel('Estado')).toHaveValue('PR');
@@ -727,7 +729,7 @@ test('consulta, filtra, cria, edita e desativa clientes retornados pela API', as
   );
   await expect(formModal.getByLabel('Classe')).toHaveValue(customerClasses.endConsumer.id);
   await expect(formModal.getByLabel('Segmento')).toHaveValue(customerSegments.autoParts.id);
-  await expect(formModal.getByLabel('CNPJ')).toHaveValue('12.345.678/0001-90');
+  await expect(formModal.getByLabel('CPF/CNPJ')).toHaveValue('00.000.000/E08G-12');
   await expect(formModal.getByLabel('Cidade')).toHaveValue('Curitiba');
   await expect(formModal.getByLabel('Estado')).toHaveValue('PR');
   await formModal.getByLabel('Cidade').fill('Joinville');
@@ -784,4 +786,178 @@ test('usuário comum visualiza clientes sem ações administrativas', async ({ p
   await expect(row.getByRole('button', { name: 'Editar' })).toHaveCount(0);
   await expect(row.getByRole('button', { name: 'Desativar' })).toHaveCount(0);
   await expect(screen.getByRole('button', { name: '+ Adicionar cliente' })).toBeHidden();
+  await expect(screen.getByRole('button', { name: 'Importar clientes' })).toBeHidden();
+});
+
+test('administrador revisa e confirma a importação de clientes com segurança', async ({ page }) => {
+  await mockSession(page);
+  let previewCount = 0;
+  let confirmCount = 0;
+  let confirmedHash = '';
+  await page.route('**/api/v1/customers**', async (route) => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === '/api/v1/customers/import/preview') {
+      previewCount += 1;
+      const invalid = decodeURIComponent(request.headers()['x-file-name'] ?? '').includes(
+        'invalid',
+      );
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            preview: {
+              fileName: invalid ? 'invalid.xlsx' : 'clientes.xlsx',
+              fileSize: 4,
+              fileHash: invalid ? 'b'.repeat(64) : 'a'.repeat(64),
+              sheetName: 'Clientes',
+              valid: !invalid,
+              sourceRowCount: 8,
+              effectiveRowCount: 7,
+              createCount: 2,
+              updateCount: 3,
+              unchangedCount: 2,
+              duplicateCodeCount: 1,
+              duplicateTaxIdCount: 1,
+              unclassifiedCount: 1,
+              errorCount: invalid ? 1 : 0,
+              warningCount: 1,
+              diagnosticCount: invalid ? 2 : 1,
+              diagnosticsTruncated: false,
+              errors: invalid
+                ? [
+                    {
+                      severity: 'ERROR',
+                      code: 'INVALID_ROW',
+                      message: '<img src=x onerror=alert(1)>',
+                      row: 4,
+                    },
+                  ]
+                : [],
+              warnings: [
+                { severity: 'WARNING', code: 'DUPLICATE_CODE', message: 'Código repetido', row: 3 },
+              ],
+              changes: [
+                {
+                  action: 'update',
+                  code: 'C00001',
+                  legalName: '<script>cliente</script>',
+                  changedFields: ['legalName'],
+                },
+              ],
+            },
+          },
+        }),
+      });
+      return;
+    }
+    if (pathname === '/api/v1/customers/import/confirm') {
+      confirmCount += 1;
+      confirmedHash = request.headers()['x-expected-file-hash'] ?? '';
+      if (confirmCount === 1) {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: { code: 'CUSTOMER_IMPORT_HASH_MISMATCH', message: 'Arquivo divergente.' },
+          }),
+        });
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      await route.fulfill({
+        status: 201,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          data: {
+            imported: {
+              fileName: 'clientes.xlsx',
+              fileHash: 'a'.repeat(64),
+              createdCount: 2,
+              updatedCount: 3,
+              unchangedCount: 2,
+              warningCount: 1,
+            },
+          },
+        }),
+      });
+      return;
+    }
+    if (pathname === '/api/v1/customers/classifications') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ data: { customerClasses: [], customerSegments: [] } }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: {
+          customers: initialCustomers,
+          filters: { segments: [], sellers: [], representatives: [] },
+          pagination: { page: 1, pageSize: 25, total: initialCustomers.length, totalPages: 1 },
+        },
+      }),
+    });
+  });
+
+  await page.goto('/clientes');
+  const trigger = page.getByRole('button', { name: 'Importar clientes' });
+  await trigger.click();
+  const modal = page.locator('#customer-import-modal');
+  await expect(modal).toHaveClass(/open/);
+  await expect(modal.getByLabel('Planilha de clientes')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toHaveClass(/open/);
+  await expect(trigger).toBeFocused();
+  await trigger.click();
+  await expect(modal.getByLabel('Planilha de clientes')).toBeFocused();
+
+  await modal.getByLabel('Planilha de clientes').setInputFiles({
+    name: 'invalid.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from('bad'),
+  });
+  await expect(
+    modal.getByText('A confirmação está bloqueada enquanto a planilha tiver erros.'),
+  ).toBeVisible();
+  await expect(modal.getByRole('button', { name: 'Confirmar importação' })).toBeDisabled();
+  await expect(modal.getByText('<img src=x onerror=alert(1)>')).toBeVisible();
+  expect(await page.locator('img[src="x"]').count()).toBe(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const dialogBox = await modal.locator('.customer-import-modal').boundingBox();
+  expect(dialogBox).not.toBeNull();
+  expect(dialogBox!.width).toBeLessThanOrEqual(390);
+  await expect(modal.getByRole('button', { name: 'Cancelar' })).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await modal.getByLabel('Planilha de clientes').setInputFiles({
+    name: 'clientes.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from('good'),
+  });
+  await expect(modal.getByText('Linhas lidas')).toBeVisible();
+  await expect(modal.getByText('Documentos repetidos')).toBeVisible();
+  await expect(modal.getByText('<script>cliente</script>', { exact: false })).toBeVisible();
+  const confirm = modal.getByRole('button', { name: 'Confirmar importação' });
+  await expect(confirm).toBeEnabled();
+  await confirm.click();
+  await expect(modal.getByText(/arquivo ou a base mudou/i)).toBeVisible();
+  const repreview = modal.getByRole('button', { name: 'Gerar nova prévia' });
+  await repreview.click();
+  await expect(confirm).toBeEnabled();
+  await confirm.dblclick();
+  await expect(modal.getByText(/Importação concluída: 2 criado\(s\), 3 atualizado/)).toBeVisible();
+  expect(previewCount).toBe(3);
+  expect(confirmCount).toBe(2);
+  expect(confirmedHash).toBe('a'.repeat(64));
+
+  await modal.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(modal).not.toHaveClass(/open/);
+  await expect(trigger).toBeFocused();
 });

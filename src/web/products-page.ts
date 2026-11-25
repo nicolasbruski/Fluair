@@ -84,6 +84,53 @@ function appendCell(
   return cell;
 }
 
+function appendDetail(container: HTMLElement, text: string, className: string): void {
+  const detail = document.createElement('div');
+  detail.className = className;
+  detail.textContent = text;
+  container.append(detail);
+}
+
+function quantityRange(minimum: number | null, maximum: number | null): string {
+  if (minimum === null && maximum === null) return 'Todas as quantidades';
+  if (maximum === null) return `${minimum ?? 0}+ unidades`;
+  if (minimum === null) return `Até ${maximum} unidades`;
+  return `${minimum}–${maximum} unidades`;
+}
+
+function renderProductDetails(
+  item: Extract<CatalogItem, { kind: 'PRODUCT' }>,
+  row: HTMLTableRowElement,
+) {
+  const description = appendCell(row, item.description, 'products-description', 'Descrição');
+  appendDetail(
+    description,
+    item.technicalInformation || 'Informação técnica não informada',
+    `products-technical${item.technicalInformation ? '' : ' is-muted'}`,
+  );
+  appendCell(row, item.reference || '—', 'products-reference', 'Referência');
+  const origins = appendCell(row, '', 'products-origin', 'Origem e oferta');
+  for (const offer of item.offers) {
+    const card = document.createElement('div');
+    card.className = 'products-offer';
+    appendDetail(
+      card,
+      `${offer.priceList.name} · versão ${offer.version.version}`,
+      'products-offer-title',
+    );
+    appendDetail(
+      card,
+      `${quantityRange(offer.priceList.minimumOrderQuantity, offer.priceList.maximumOrderQuantity)} · ${offer.unitPrice === null ? 'Sem preço' : formatNumber(offer.unitPrice, true)}`,
+      'products-offer-meta',
+    );
+    const taxes = offer.taxComponents
+      .map((tax) => `${tax.code}${tax.rate === null ? '' : ` ${formatNumber(tax.rate)}%`}`)
+      .join(' · ');
+    if (taxes) appendDetail(card, taxes, 'products-offer-tax');
+    origins.append(card);
+  }
+}
+
 function formatNumber(value: string, currency = false): string {
   return new Intl.NumberFormat(
     'pt-BR',
@@ -315,15 +362,24 @@ function render(): void {
     badge.className = `order-kind ${item.kind === 'KIT' ? 'kit' : 'product'}`;
     badge.textContent = item.kind === 'KIT' ? 'Kit' : 'Produto avulso';
     type.append(badge);
+    if (item.kind === 'PRODUCT') {
+      const availability = document.createElement('span');
+      availability.className = `products-availability ${item.commerciallyAvailable ? 'is-available' : 'is-unavailable'}`;
+      availability.textContent = item.commerciallyAvailable ? 'Disponível' : 'Indisponível';
+      type.append(availability);
+    }
     appendCell(row, item.code, 'products-code', 'Código');
-    appendCell(row, item.description, 'products-description', 'Descrição');
-    appendCell(row, item.reference || '—', 'products-reference', 'Referência');
-    appendCell(
-      row,
-      item.origins.map((origin) => origin.name).join(', ') || '—',
-      'products-reference',
-      'Origem',
-    );
+    if (item.kind === 'PRODUCT') renderProductDetails(item, row);
+    else {
+      appendCell(row, item.description, 'products-description', 'Descrição');
+      appendCell(row, item.reference || '—', 'products-reference', 'Referência');
+      appendCell(
+        row,
+        item.origins.map((origin) => origin.name).join(', ') || '—',
+        'products-reference',
+        'Origem',
+      );
+    }
     const actions = row.insertCell();
     actions.className = 'products-action';
     actions.dataset.label = 'Ações';

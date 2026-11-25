@@ -56,6 +56,19 @@ function orderInput(): CreateOrderSnapshot {
         normalReferencePrice: '0.1234',
         ipiRate: '3.2500',
         icmsRate: '12.0000',
+        taxComponents: [
+          {
+            code: 'PIS_COFINS',
+            calculationMode: 'RATE_ON_UNIT_PRICE',
+            selected: true,
+            rate: '9.25000000',
+            sourceUnitAmount: '0.01141200',
+            taxBase: '0.12340000',
+            unitAmount: '0.01141450',
+            includedInPrice: false,
+            displayOrder: 1,
+          },
+        ],
         subtotal: '0.2468',
       },
       {
@@ -108,6 +121,7 @@ function fakePrisma(
     audits: [] as unknown[],
     approvalUpdates: [] as unknown[],
     draftDeletes: [] as unknown[],
+    taxComponents: [] as unknown[],
   };
   const transaction = vi.fn(async (callback: (transaction: unknown) => Promise<unknown>) => {
     const staged = {
@@ -116,9 +130,15 @@ function fakePrisma(
       audits: [] as unknown[],
       approvalUpdates: [] as unknown[],
       draftDeletes: [] as unknown[],
+      taxComponents: [] as unknown[],
     };
     const client = {
       order: { create: vi.fn(async (data) => void staged.orders.push(data)) },
+      orderItemTaxComponent: {
+        createMany: vi.fn(
+          async ({ data }: { data: unknown[] }) => void staged.taxComponents.push(...data),
+        ),
+      },
       orderDraft: {
         deleteMany: vi.fn(async (data) => {
           staged.draftDeletes.push(data);
@@ -151,6 +171,7 @@ function fakePrisma(
     committed.audits.push(...staged.audits);
     committed.approvalUpdates.push(...staged.approvalUpdates);
     committed.draftDeletes.push(...staged.draftDeletes);
+    committed.taxComponents.push(...staged.taxComponents);
     return result;
   });
   return { client: { $transaction: transaction } as unknown as PrismaClient, committed };
@@ -183,6 +204,13 @@ describe('repositório transacional de pedidos', () => {
     expect(prisma.committed.orders).toHaveLength(1);
     expect(prisma.committed.deliveries).toHaveLength(1);
     expect(prisma.committed.audits).toHaveLength(1);
+    expect(prisma.committed.taxComponents).toHaveLength(1);
+    expect(prisma.committed.taxComponents[0]).toMatchObject({
+      code: 'PIS_COFINS',
+      calculationMode: 'RATE_ON_UNIT_PRICE',
+      selected: true,
+      orderItemId: 'generated-3',
+    });
     expect(prisma.committed.draftDeletes).toEqual([
       {
         where: {

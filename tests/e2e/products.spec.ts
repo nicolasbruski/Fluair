@@ -7,7 +7,7 @@ const customer = {
   id: customerId,
   code: 'C01619',
   legalName: 'Expresso Figueiredo',
-  cnpj: '12345678000199',
+  taxId: '04252011000110',
   city: 'São Paulo',
   state: 'SP',
   segment: null,
@@ -107,8 +107,37 @@ test.beforeEach(async ({ page }) => {
               code: 'AVULSO-001',
               description: 'Produto com oferta ativa',
               reference: 'REF-001',
+              technicalInformation: 'Conexão 1/8 NPT em aço inox',
               image: null,
               origins: [{ id: 'list-2', code: 'VAREJO', name: 'Varejo' }],
+              commerciallyAvailable: false,
+              offers: [
+                {
+                  priceList: {
+                    id: 'list-2',
+                    code: 'VAREJO',
+                    name: 'Varejo',
+                    minimumOrderQuantity: 1,
+                    maximumOrderQuantity: 49,
+                  },
+                  version: { id: 'version-2', version: 3 },
+                  unitPrice: '0',
+                  commerciallyAvailable: false,
+                  taxComponents: [
+                    {
+                      code: 'IPI',
+                      calculationMode: 'FIXED_SOURCE_UNIT_AMOUNT',
+                      rate: '3.25',
+                      sourceUnitAmount: '0',
+                      sourceTaxBase: null,
+                      includedInPrice: false,
+                      sourceLabel: 'IPI',
+                      sourceColumn: 7,
+                      displayOrder: 30,
+                    },
+                  ],
+                },
+              ],
             },
           ],
         },
@@ -165,6 +194,11 @@ test('lista kits e produtos avulsos, mas mantém componentes somente na composi�
   await expect(page.locator('#products-tbody')).toContainText('AVULSO-001');
   await expect(page.locator('#products-tbody')).toContainText('REF-KIT-100');
   await expect(page.locator('#products-tbody')).toContainText('REF-001');
+  await expect(page.locator('#products-tbody')).toContainText('Conexão 1/8 NPT em aço inox');
+  await expect(page.locator('#products-tbody')).toContainText('versão 3');
+  await expect(page.locator('#products-tbody')).toContainText('1–49 unidades');
+  await expect(page.locator('#products-tbody')).toContainText('IPI 3,25%');
+  await expect(page.locator('#products-tbody')).toContainText('Indisponível');
   await expect(page.locator('#products-tbody')).not.toContainText('PROD-001');
   await expect(page.locator('#products-tbody')).toContainText('Sem foto');
   await expect(page.locator('#products-tbody').getByRole('button', { name: /foto/i })).toHaveCount(

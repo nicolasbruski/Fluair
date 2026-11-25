@@ -7,6 +7,10 @@ import type {
   CustomersEnvelope,
   CustomersExportEnvelope,
 } from '../../shared/customers.js';
+import type {
+  CustomerImportEnvelope,
+  CustomerImportPreviewEnvelope,
+} from '../../shared/customer-import.js';
 import { apiRequest } from './api.js';
 
 export type { CustomerQuery } from '../../shared/customers.js';
@@ -14,7 +18,7 @@ export type { CustomerQuery } from '../../shared/customers.js';
 export interface CustomerInput extends CustomerClassificationInput {
   code: string;
   legalName: string;
-  cnpj: string;
+  taxId: string;
   city: string;
   state: string;
   segment: string;
@@ -90,5 +94,34 @@ export function setCustomerActive(id: string, active: boolean): Promise<Customer
   return apiRequest<CustomerEnvelope>(
     `/api/v1/customers/${encodeURIComponent(id)}/${active ? 'activate' : 'deactivate'}`,
     { method: 'POST', body: '{}' },
+  );
+}
+
+function customerSpreadsheet(file: File, expectedFileHash?: string): RequestInit {
+  return {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-File-Name': encodeURIComponent(file.name),
+      ...(expectedFileHash ? { 'X-Expected-File-Hash': expectedFileHash } : {}),
+    },
+    body: file,
+  };
+}
+
+export function previewCustomerImport(file: File): Promise<CustomerImportPreviewEnvelope> {
+  return apiRequest<CustomerImportPreviewEnvelope>(
+    '/api/v1/customers/import/preview',
+    customerSpreadsheet(file),
+  );
+}
+
+export function confirmCustomerImport(
+  file: File,
+  expectedFileHash: string,
+): Promise<CustomerImportEnvelope> {
+  return apiRequest<CustomerImportEnvelope>(
+    '/api/v1/customers/import/confirm',
+    customerSpreadsheet(file, expectedFileHash),
   );
 }

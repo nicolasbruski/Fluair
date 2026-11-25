@@ -12,6 +12,7 @@
     "playwright.config.ts",
     "prisma.config.ts",
     "prisma/**/*.ts",
+    "scripts/**/*.ts",
     "tests/**/*.ts"
   ]
 }

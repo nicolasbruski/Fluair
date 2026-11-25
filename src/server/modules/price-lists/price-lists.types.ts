@@ -3,6 +3,10 @@ import type { PriceListTypeCode } from '../../../shared/pricing.js';
 import type { SpreadsheetDiagnostic } from '../../../shared/pricing.js';
 import type { PriceListItemInput } from '../pricing/spreadsheet-parser.js';
 import type { UploadedSpreadsheet } from '../pricing/upload.js';
+import type { PriceListImageAnalysis } from './price-list-import-images.js';
+import type { ImportTaxPolicy } from './price-list-import-analysis.js';
+import type { NullableImageReference } from '../../../shared/media.js';
+import type { PriceListTaxComponentSnapshot } from '../../../shared/tax-components.js';
 
 export interface PriceListClassificationRecord {
   id: string;
@@ -50,13 +54,17 @@ export interface PriceListStructureItemRecord {
   minimumPrice: { toString(): string } | null;
   normalPrice: { toString(): string } | null;
   reference: string | null;
+  technicalInformation: string | null;
   unitPrice: { toString(): string } | null;
+  commerciallyAvailable: boolean | null;
   pisRate: { toString(): string };
   cofinsRate: { toString(): string };
   ipiRate: { toString(): string } | null;
   ipiIncluded: boolean | null;
   icmsRate: { toString(): string };
   sourceRow: number;
+  versionImage: NullableImageReference;
+  taxComponents: PriceListTaxComponentSnapshot[];
 }
 
 export interface CreatePriceListRecordInput {
@@ -83,6 +91,30 @@ export interface ImportPriceListVersionInput {
   upload: UploadedSpreadsheet;
   items: PriceListItemInput[];
   warnings: SpreadsheetDiagnostic[];
+  profile: string | undefined;
+  taxPolicy: ImportTaxPolicy;
+  imageAnalysis: PriceListImageAnalysis;
+  expectedListUpdatedAt: Date;
+}
+
+export interface PersistedPriceListImportSummary {
+  version: PriceListVersionRecord;
+  unavailableItemCount: number;
+  taxComponentCount: number;
+  images: {
+    createdCount: number;
+    reusedCount: number;
+    preservedCurrentCount: number;
+    incompatibleCount: number;
+  };
+}
+
+export interface PriceListImportProductRecord {
+  code: string;
+  technicalInformation: string | null;
+  currentImageId: string | null;
+  currentImageSourceSha256?: string | null;
+  currentImageOrigin?: string | null;
 }
 
 export interface PriceListsRepository {
@@ -92,6 +124,7 @@ export interface PriceListsRepository {
   findSegments(ids: string[]): Promise<PriceListClassificationRecord[]>;
   findVersion(id: string): Promise<PriceListVersionRecord | null>;
   findVersionByHash(priceListId: string, fileHash: string): Promise<PriceListVersionRecord | null>;
+  findProductsByCodes(codes: string[]): Promise<PriceListImportProductRecord[]>;
   listVersionItems(
     versionId: string,
     query: { search: string; page: number; pageSize: number },
@@ -111,5 +144,5 @@ export interface PriceListsRepository {
   importVersion(
     input: ImportPriceListVersionInput,
     context: PriceListMutationContext,
-  ): Promise<PriceListVersionRecord>;
+  ): Promise<PersistedPriceListImportSummary>;
 }

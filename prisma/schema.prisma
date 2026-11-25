@@ -132,7 +132,7 @@ model Customer {
   id                    String                      @id @default(uuid()) @db.Char(36)
   code                  String                      @unique @db.VarChar(20)
   legalName             String                      @map("legal_name") @db.VarChar(180)
-  cnpj                  String?                     @db.Char(14)
+  taxId                 String?                     @map("cnpj") @db.VarChar(14)
   city                  String?                     @db.VarChar(120)
   state                 String?                     @db.Char(2)
   segment               String?                     @db.VarChar(80)
@@ -154,7 +154,7 @@ model Customer {
 
   @@index([active])
   @@index([legalName])
-  @@index([cnpj])
+  @@index([taxId])
   @@index([segment])
   @@index([customerClassId])
   @@index([customerSegmentId])
@@ -251,26 +251,51 @@ model PriceListVersion {
 }
 
 model PriceListItem {
-  id                 String           @id @default(uuid()) @db.Char(36)
-  priceListVersionId String           @map("price_list_version_id") @db.Char(36)
-  productCode        String           @map("product_code") @db.VarChar(32)
-  description        String?          @db.VarChar(255)
-  minimumPrice       Decimal?         @map("minimum_price") @db.Decimal(15, 4)
-  normalPrice        Decimal?         @map("normal_price") @db.Decimal(15, 4)
-  reference          String?          @db.VarChar(120)
-  unitPrice          Decimal?         @map("unit_price") @db.Decimal(15, 4)
-  pisRate            Decimal          @default(0) @map("pis_rate") @db.Decimal(7, 4)
-  cofinsRate         Decimal          @default(0) @map("cofins_rate") @db.Decimal(7, 4)
-  ipiRate            Decimal?         @map("ipi_rate") @db.Decimal(7, 4)
-  ipiIncluded        Boolean?         @map("ipi_included")
-  icmsRate           Decimal          @default(0) @map("icms_rate") @db.Decimal(7, 4)
-  sourceRow          Int              @map("source_row")
-  rawData            Json?            @map("raw_data")
-  priceListVersion   PriceListVersion @relation(fields: [priceListVersionId], references: [id], onDelete: Cascade)
+  id                                     String                      @id @default(uuid()) @db.Char(36)
+  priceListVersionId                     String                      @map("price_list_version_id") @db.Char(36)
+  productCode                            String                      @map("product_code") @db.VarChar(32)
+  description                            String?                     @db.VarChar(255)
+  technicalInformation                   String?                     @map("technical_information") @db.VarChar(2000)
+  minimumPrice                           Decimal?                    @map("minimum_price") @db.Decimal(15, 4)
+  normalPrice                            Decimal?                    @map("normal_price") @db.Decimal(15, 4)
+  reference                              String?                     @db.VarChar(120)
+  unitPrice                              Decimal?                    @map("unit_price") @db.Decimal(15, 4)
+  commerciallyAvailable                  Boolean?                    @map("commercially_available")
+  versionImageId                         String?                     @map("version_image_id") @db.Char(36)
+  pisRate                                Decimal                     @default(0) @map("pis_rate") @db.Decimal(7, 4)
+  cofinsRate                             Decimal                     @default(0) @map("cofins_rate") @db.Decimal(7, 4)
+  ipiRate                                Decimal?                    @map("ipi_rate") @db.Decimal(7, 4)
+  ipiIncluded                            Boolean?                    @map("ipi_included")
+  icmsRate                               Decimal                     @default(0) @map("icms_rate") @db.Decimal(7, 4)
+  sourceRow                              Int                         @map("source_row")
+  rawData                                Json?                       @map("raw_data")
+  priceListVersion                       PriceListVersion            @relation(fields: [priceListVersionId], references: [id], onDelete: Cascade)
+  versionImage                           MediaAsset?                 @relation("PriceListItemVersionImage", fields: [versionImageId], references: [id], onDelete: Restrict)
+  taxComponents                          PriceListItemTaxComponent[]
 
   @@unique([priceListVersionId, productCode])
   @@index([productCode])
+  @@index([versionImageId])
   @@map("price_list_items")
+}
+
+model PriceListItemTaxComponent {
+  id                 String        @id @default(uuid()) @db.Char(36)
+  priceListItemId    String        @map("price_list_item_id") @db.Char(36)
+  code               String        @db.VarChar(32)
+  calculationMode    String        @map("calculation_mode") @db.VarChar(40)
+  rate               Decimal?      @db.Decimal(15, 8)
+  sourceUnitAmount   Decimal?      @map("source_unit_amount") @db.Decimal(25, 8)
+  sourceTaxBase      Decimal?      @map("source_tax_base") @db.Decimal(25, 8)
+  includedInPrice    Boolean       @map("included_in_price")
+  sourceLabel        String?       @map("source_label") @db.VarChar(120)
+  sourceColumn       Int?          @map("source_column") @db.UnsignedSmallInt
+  displayOrder       Int           @default(0) @map("display_order") @db.UnsignedSmallInt
+  priceListItem      PriceListItem @relation(fields: [priceListItemId], references: [id], onDelete: Cascade)
+
+  @@unique([priceListItemId, code])
+  @@index([code])
+  @@map("price_list_item_tax_components")
 }
 
 model PriceListClass {
@@ -352,20 +377,23 @@ model PriceMatrixItem {
 }
 
 model Product {
-  id               String              @id @default(uuid()) @db.Char(36)
-  code             String              @unique @db.VarChar(32)
-  description      String              @db.VarChar(255)
-  reference        String?             @db.VarChar(120)
-  unit             String?             @db.VarChar(30)
-  currentImageId   String?             @map("current_image_id") @db.Char(36)
-  firstSeenAt      DateTime            @default(now()) @map("first_seen_at") @db.DateTime(3)
-  lastSeenAt       DateTime            @default(now()) @map("last_seen_at") @db.DateTime(3)
-  currentImage     MediaAsset?         @relation("ProductCurrentImage", fields: [currentImageId], references: [id], onDelete: Restrict)
-  calculationItems CalculationItem[]
-  orderItems       OrderItem[]
-  approvalItems    OrderApprovalItem[]
+  id                                   String              @id @default(uuid()) @db.Char(36)
+  code                                 String              @unique @db.VarChar(32)
+  description                          String              @db.VarChar(255)
+  reference                            String?             @db.VarChar(120)
+  unit                                 String?             @db.VarChar(30)
+  technicalInformation                 String?             @map("technical_information") @db.VarChar(2000)
+  technicalInformationSourceItemId     String?             @map("technical_information_source_item_id") @db.Char(36)
+  currentImageId                       String?             @map("current_image_id") @db.Char(36)
+  firstSeenAt                          DateTime            @default(now()) @map("first_seen_at") @db.DateTime(3)
+  lastSeenAt                           DateTime            @default(now()) @map("last_seen_at") @db.DateTime(3)
+  currentImage                         MediaAsset?         @relation("ProductCurrentImage", fields: [currentImageId], references: [id], onDelete: Restrict)
+  calculationItems                     CalculationItem[]
+  orderItems                           OrderItem[]
+  approvalItems                        OrderApprovalItem[]
 
   @@index([currentImageId])
+  @@index([technicalInformationSourceItemId])
   @@map("products")
 }
 
@@ -406,11 +434,13 @@ model MediaAsset {
   thumbnailSha256     String               @map("thumbnail_sha256") @db.Char(64)
   thumbnailData       Bytes                @map("thumbnail_data") @db.LongBlob
   createdByUserId     String               @map("created_by_user_id") @db.Char(36)
+  origin              String               @default("LEGACY_UNKNOWN") @db.VarChar(32)
   createdAt           DateTime             @default(now()) @map("created_at") @db.DateTime(3)
   createdBy           User                 @relation("MediaAssetCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   currentForProducts  Product[]            @relation("ProductCurrentImage")
   currentForKits      Kit[]                @relation("KitCurrentImage")
   calculationVersions CalculationVersion[] @relation("CalculationKitImage")
+  priceListItems       PriceListItem[]      @relation("PriceListItemVersionImage")
 
   @@index([createdByUserId, createdAt])
   @@index([sourceSha256])
@@ -743,6 +773,7 @@ model OrderApprovalItem {
   sourceCalculationVersion         CalculationVersion?       @relation(fields: [sourceCalculationVersionId], references: [id], onDelete: Restrict)
   sourcePriceList                  PriceList                 @relation(fields: [sourcePriceListId], references: [id], onDelete: Restrict)
   sourcePriceListVersion           PriceListVersion          @relation(fields: [sourcePriceListVersionId], references: [id], onDelete: Restrict)
+  taxComponents                    OrderApprovalItemTaxComponent[]
 
   @@unique([approvalRequestId, lineNumber])
   @@index([sourceProductId])
@@ -751,6 +782,25 @@ model OrderApprovalItem {
   @@index([sourcePriceListId])
   @@index([sourcePriceListVersionId])
   @@map("order_price_approval_items")
+}
+
+model OrderApprovalItemTaxComponent {
+  id                    String            @id @default(uuid()) @db.Char(36)
+  orderApprovalItemId   String            @map("order_approval_item_id") @db.Char(36)
+  code                  String            @db.VarChar(32)
+  calculationMode       String            @map("calculation_mode") @db.VarChar(40)
+  selected              Boolean
+  rate                  Decimal?          @db.Decimal(15, 8)
+  sourceUnitAmount      Decimal?          @map("source_unit_amount") @db.Decimal(25, 8)
+  taxBase               Decimal?          @map("tax_base") @db.Decimal(25, 8)
+  unitAmount            Decimal           @map("unit_amount") @db.Decimal(25, 8)
+  includedInPrice       Boolean           @map("included_in_price")
+  displayOrder          Int               @default(0) @map("display_order") @db.UnsignedSmallInt
+  orderApprovalItem     OrderApprovalItem @relation(fields: [orderApprovalItemId], references: [id], onDelete: Cascade, map: "approval_item_tax_parent_fk")
+
+  @@unique([orderApprovalItemId, code], map: "approval_item_tax_code_uq")
+  @@index([code])
+  @@map("order_price_approval_item_tax_components")
 }
 
 model OrderItem {
@@ -799,6 +849,7 @@ model OrderItem {
   sourceKit                        Kit?                @relation(fields: [sourceKitId], references: [id], onDelete: Restrict)
   sourceCalculationVersion         CalculationVersion? @relation(fields: [sourceCalculationVersionId], references: [id], onDelete: Restrict)
   sourcePriceListVersion           PriceListVersion?   @relation(fields: [sourcePriceListVersionId], references: [id], onDelete: Restrict)
+  taxComponents                    OrderItemTaxComponent[]
 
   @@unique([orderId, lineNumber])
   @@index([sourceProductId])
@@ -806,6 +857,25 @@ model OrderItem {
   @@index([sourceCalculationVersionId])
   @@index([sourcePriceListVersionId])
   @@map("order_items")
+}
+
+model OrderItemTaxComponent {
+  id                  String    @id @default(uuid()) @db.Char(36)
+  orderItemId         String    @map("order_item_id") @db.Char(36)
+  code                String    @db.VarChar(32)
+  calculationMode     String    @map("calculation_mode") @db.VarChar(40)
+  selected            Boolean
+  rate                Decimal?  @db.Decimal(15, 8)
+  sourceUnitAmount    Decimal?  @map("source_unit_amount") @db.Decimal(25, 8)
+  taxBase             Decimal?  @map("tax_base") @db.Decimal(25, 8)
+  unitAmount          Decimal   @map("unit_amount") @db.Decimal(25, 8)
+  includedInPrice     Boolean   @map("included_in_price")
+  displayOrder        Int       @default(0) @map("display_order") @db.UnsignedSmallInt
+  orderItem           OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@unique([orderItemId, code])
+  @@index([code])
+  @@map("order_item_tax_components")
 }
 
 model OrderEmailDelivery {

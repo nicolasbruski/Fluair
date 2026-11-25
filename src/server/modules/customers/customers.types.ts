@@ -12,7 +12,7 @@ export interface CustomerRecord {
   id: string;
   code: string;
   legalName: string;
-  cnpj: string | null;
+  taxId: string | null;
   city: string | null;
   state: string | null;
   segment: string | null;
@@ -55,10 +55,36 @@ export interface CustomerClassificationsResult {
   customerSegments: CustomerSegment[];
 }
 
+export interface CustomerImportContext {
+  customerClasses: CustomerClass[];
+  customerSegments: CustomerSegment[];
+  customers: CustomerRecord[];
+}
+
+export interface CustomerImportRowData {
+  code: string;
+  legalName: string;
+  taxId: string | null;
+  city: string | null;
+  state: string | null;
+  segment: string | null;
+  customerClassId: string | null;
+  customerSegmentId: string | null;
+}
+
+export interface CustomerImportCommitInput {
+  rows: CustomerImportRowData[];
+  audit: AuditInput;
+}
+
+export type CustomerImportCommitResult =
+  | { outcome: 'success'; createdCount: number; updatedCount: number; unchangedCount: number }
+  | { outcome: 'code_conflict' };
+
 export interface CustomerWriteData {
   code: string;
   legalName: string;
-  cnpj: string | null;
+  taxId: string | null;
   city: string | null;
   state: string | null;
   segment: string | null;
@@ -106,6 +132,8 @@ export interface CustomersRepository {
   list(query: CustomerListQuery): Promise<CustomerListResult>;
   listForExport(query: Omit<CustomerListQuery, 'page' | 'pageSize'>): Promise<CustomerRecord[]>;
   calculationLinks(id: string): Promise<CustomerCalculationLinksEnvelope['data'] | null>;
+  importContext(codes: string[], taxIds: string[]): Promise<CustomerImportContext>;
+  commitImport(input: CustomerImportCommitInput): Promise<CustomerImportCommitResult>;
   create(input: CreateCustomerInput): Promise<CustomerMutationResult>;
   update(input: UpdateCustomerInput): Promise<CustomerMutationResult>;
   setActive(input: SetCustomerActiveInput): Promise<CustomerMutationResult>;

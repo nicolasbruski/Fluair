@@ -6,6 +6,11 @@ import type {
   StandaloneProductPriceEnvelope,
 } from '../../../shared/pricing.js';
 import { imageReference, type NullableImageReference } from '../../../shared/media.js';
+import type {
+  PriceListTaxComponentSnapshot,
+  TaxCalculationMode,
+  TaxComponentCode,
+} from '../../../shared/tax-components.js';
 import { AppError } from '../../errors/app-error.js';
 
 export interface StandaloneProductsQuery {
@@ -18,6 +23,8 @@ export interface StandalonePriceResolution {
   priceListId: string;
   priceListCode: string;
   priceListName: string;
+  minimumOrderQuantity: number | null;
+  maximumOrderQuantity: number | null;
   priceListVersionId: string;
   priceListVersion: number;
   productId: string | null;
@@ -31,7 +38,11 @@ export interface StandalonePriceResolution {
   ipiIncluded: boolean;
   icmsRate: Prisma.Decimal;
   sourceRow: number;
+  technicalInformation: string | null;
+  commerciallyAvailable: boolean;
+  taxComponents: PriceListTaxComponentSnapshot[];
   image: NullableImageReference;
+  versionImage: NullableImageReference;
 }
 
 interface ActiveStandaloneList {
@@ -40,6 +51,8 @@ interface ActiveStandaloneList {
   name: string;
   type: 'KIT_COMPONENT' | 'STANDALONE_PRODUCT';
   active: boolean;
+  minimumOrderQuantity: number | null;
+  maximumOrderQuantity: number | null;
   activeVersion: { id: string; version: number } | null;
 }
 
@@ -77,8 +90,22 @@ function catalogItem(
     ipiIncluded: boolean | null;
     icmsRate: Prisma.Decimal;
     sourceRow: number;
+    technicalInformation: string | null;
+    commerciallyAvailable: boolean | null;
+    versionImage: { id: string; width: number; height: number; createdAt: Date } | null;
+    taxComponents: Array<{
+      code: string;
+      calculationMode: string;
+      rate: Prisma.Decimal | null;
+      sourceUnitAmount: Prisma.Decimal | null;
+      sourceTaxBase: Prisma.Decimal | null;
+      includedInPrice: boolean;
+      sourceLabel: string | null;
+      sourceColumn: number | null;
+      displayOrder: number;
+    }>;
   },
-  productId: string | null,
+  product: { id: string; technicalInformation: string | null } | undefined,
   image: NullableImageReference,
 ): StandaloneProductCatalogItem {
   if (!item.unitPrice || !item.ipiRate) {
@@ -89,7 +116,7 @@ function catalogItem(
     );
   }
   return {
-    productId,
+    productId: product?.id ?? null,
     code: item.productCode,
     description: item.description ?? '',
     reference: item.reference ?? '',
@@ -99,8 +126,22 @@ function catalogItem(
     ipiRate: item.ipiRate.toString(),
     ipiIncluded: false,
     icmsRate: item.icmsRate.toString(),
+    technicalInformation: product?.technicalInformation ?? item.technicalInformation,
     sourceRow: item.sourceRow,
+    commerciallyAvailable: item.commerciallyAvailable ?? Number(item.unitPrice.toString()) > 0,
+    taxComponents: (item.taxComponents ?? []).map((component) => ({
+      code: component.code as TaxComponentCode,
+      calculationMode: component.calculationMode as TaxCalculationMode,
+      rate: component.rate?.toString() ?? null,
+      sourceUnitAmount: component.sourceUnitAmount?.toString() ?? null,
+      sourceTaxBase: component.sourceTaxBase?.toString() ?? null,
+      includedInPrice: component.includedInPrice,
+      sourceLabel: component.sourceLabel,
+      sourceColumn: component.sourceColumn,
+      displayOrder: component.displayOrder,
+    })),
     image,
+    versionImage: item.versionImage ? imageReference(item.versionImage) : null,
   };
 }
 
@@ -120,6 +161,8 @@ export class StandaloneProductsService {
         name: true,
         type: true,
         active: true,
+        minimumOrderQuantity: true,
+        maximumOrderQuantity: true,
         activeVersion: { select: { id: true, version: true } },
       },
     });
@@ -156,13 +199,30 @@ export class StandaloneProductsService {
           productCode: true,
           description: true,
           reference: true,
+          technicalInformation: true,
           unitPrice: true,
+          commerciallyAvailable: true,
           pisRate: true,
           cofinsRate: true,
           ipiRate: true,
           ipiIncluded: true,
           icmsRate: true,
           sourceRow: true,
+          versionImage: { select: { id: true, width: true, height: true, createdAt: true } },
+          taxComponents: {
+            orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }],
+            select: {
+              code: true,
+              calculationMode: true,
+              rate: true,
+              sourceUnitAmount: true,
+              sourceTaxBase: true,
+              includedInPrice: true,
+              sourceLabel: true,
+              sourceColumn: true,
+              displayOrder: true,
+            },
+          },
         },
       }),
     ]);
@@ -171,19 +231,27 @@ export class StandaloneProductsService {
       select: {
         id: true,
         code: true,
+        technicalInformation: true,
         currentImage: { select: { id: true, width: true, height: true, createdAt: true } },
       },
     });
     const products = new Map(identities.map((identity) => [identity.code, identity]));
     return {
       data: {
-        priceList: { id: list.id, code: list.code, name: list.name, type: list.type },
+        priceList: {
+          id: list.id,
+          code: list.code,
+          name: list.name,
+          type: list.type,
+          minimumOrderQuantity: list.minimumOrderQuantity,
+          maximumOrderQuantity: list.maximumOrderQuantity,
+        },
         version: list.activeVersion,
         products: items.map((item) => {
           const product = products.get(item.productCode);
           return catalogItem(
             item,
-            product?.id ?? null,
+            product,
             product?.currentImage ? imageReference(product.currentImage) : null,
           );
         }),
@@ -201,6 +269,7 @@ export class StandaloneProductsService {
     priceListId: string,
     productCode: string,
     expectedVersionId?: string,
+    allowUnavailable = false,
   ): Promise<StandalonePriceResolution> {
     const list = await this.activeList(priceListId);
     if (expectedVersionId && list.activeVersion.id !== expectedVersionId) {
@@ -221,13 +290,30 @@ export class StandaloneProductsService {
         productCode: true,
         description: true,
         reference: true,
+        technicalInformation: true,
         unitPrice: true,
+        commerciallyAvailable: true,
         pisRate: true,
         cofinsRate: true,
         ipiRate: true,
         ipiIncluded: true,
         icmsRate: true,
         sourceRow: true,
+        versionImage: { select: { id: true, width: true, height: true, createdAt: true } },
+        taxComponents: {
+          orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }],
+          select: {
+            code: true,
+            calculationMode: true,
+            rate: true,
+            sourceUnitAmount: true,
+            sourceTaxBase: true,
+            includedInPrice: true,
+            sourceLabel: true,
+            sourceColumn: true,
+            displayOrder: true,
+          },
+        },
       },
     });
     if (!item) {
@@ -241,18 +327,28 @@ export class StandaloneProductsService {
       where: { code: productCode },
       select: {
         id: true,
+        technicalInformation: true,
         currentImage: { select: { id: true, width: true, height: true, createdAt: true } },
       },
     });
     const product = catalogItem(
       item,
-      identity?.id ?? null,
+      identity ?? undefined,
       identity?.currentImage ? imageReference(identity.currentImage) : null,
     );
+    if (!allowUnavailable && !product.commerciallyAvailable) {
+      throw new AppError(
+        422,
+        'STANDALONE_PRODUCT_UNAVAILABLE',
+        'O produto está indisponível para venda na versão ativa desta lista.',
+      );
+    }
     return {
       priceListId: list.id,
       priceListCode: list.code,
       priceListName: list.name,
+      minimumOrderQuantity: list.minimumOrderQuantity,
+      maximumOrderQuantity: list.maximumOrderQuantity,
       priceListVersionId: list.activeVersion.id,
       priceListVersion: list.activeVersion.version,
       productId: product.productId,
@@ -266,12 +362,16 @@ export class StandaloneProductsService {
       ipiIncluded: false,
       icmsRate: new Prisma.Decimal(product.icmsRate),
       sourceRow: product.sourceRow,
+      technicalInformation: product.technicalInformation ?? null,
+      commerciallyAvailable: product.commerciallyAvailable ?? false,
+      taxComponents: product.taxComponents ?? [],
       image: product.image,
+      versionImage: product.versionImage ?? null,
     };
   }
 
   async price(priceListId: string, productCode: string): Promise<StandaloneProductPriceEnvelope> {
-    const resolved = await this.resolveStandalonePrice(priceListId, productCode);
+    const resolved = await this.resolveStandalonePrice(priceListId, productCode, undefined, true);
     return {
       data: {
         priceList: {
@@ -279,6 +379,8 @@ export class StandaloneProductsService {
           code: resolved.priceListCode,
           name: resolved.priceListName,
           type: 'STANDALONE_PRODUCT',
+          minimumOrderQuantity: resolved.minimumOrderQuantity,
+          maximumOrderQuantity: resolved.maximumOrderQuantity,
         },
         version: { id: resolved.priceListVersionId, version: resolved.priceListVersion },
         product: {
@@ -293,7 +395,11 @@ export class StandaloneProductsService {
           ipiIncluded: resolved.ipiIncluded,
           icmsRate: resolved.icmsRate.toString(),
           sourceRow: resolved.sourceRow,
+          technicalInformation: resolved.technicalInformation,
+          commerciallyAvailable: resolved.commerciallyAvailable,
+          taxComponents: resolved.taxComponents,
           image: resolved.image,
+          versionImage: resolved.versionImage,
         },
       },
     };

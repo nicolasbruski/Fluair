@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { TAX_COMPONENT_CODES } from '../../../shared/tax-components.js';
+
 const customerId = z.string().uuid('Cliente inválido.');
 
 function quantityValues(value: unknown): unknown[] {
@@ -80,6 +82,7 @@ const appliedTaxesSchema = z
     ipi: z.boolean(),
   })
   .strict();
+const selectedTaxCodesSchema = z.array(z.enum(TAX_COMPONENT_CODES)).max(TAX_COMPONENT_CODES.length);
 const draftTaxesSchema = z
   .object({
     pis: z.object({ selected: z.boolean(), rate: draftRate }).strict(),
@@ -110,6 +113,30 @@ const orderDraftCartItemSchema = z
     price: draftMoney,
     taxRate: draftRate.optional(),
     taxes: draftTaxesSchema.optional(),
+    taxComponents: z
+      .array(
+        z
+          .object({
+            code: z.enum(TAX_COMPONENT_CODES),
+            calculationMode: z.enum([
+              'RATE_ON_UNIT_PRICE',
+              'FIXED_SOURCE_UNIT_AMOUNT',
+              'RATE_ON_SOURCE_TAX_BASE',
+              'INCLUDED_IN_PRICE',
+            ]),
+            rate: z.string().nullable(),
+            sourceUnitAmount: z.string().nullable(),
+            sourceTaxBase: z.string().nullable(),
+            includedInPrice: z.boolean(),
+            sourceLabel: z.string().nullable(),
+            sourceColumn: z.number().int().nullable(),
+            displayOrder: z.number().int().min(0),
+          })
+          .strict(),
+      )
+      .max(TAX_COMPONENT_CODES.length)
+      .optional(),
+    selectedTaxCodes: selectedTaxCodesSchema.optional(),
     referencePrice: draftMoney,
     priceEdited: z.boolean(),
     priceReference: z.enum(['MINIMUM', 'NORMAL', 'UNIT']),
@@ -235,6 +262,7 @@ export const productQuoteLineSchema = z.object({
   quantity: quoteQuantity,
   negotiatedUnitPrice: negotiatedPrice.optional(),
   appliedTaxes: appliedTaxesSchema.optional(),
+  selectedTaxCodes: selectedTaxCodesSchema.optional(),
 });
 export const kitQuoteLineSchema = z.object({
   kind: z.literal('KIT'),
@@ -243,6 +271,7 @@ export const kitQuoteLineSchema = z.object({
   quantity: quoteQuantity,
   negotiatedUnitPrice: negotiatedPrice.optional(),
   appliedTaxes: appliedTaxesSchema.optional(),
+  selectedTaxCodes: selectedTaxCodesSchema.optional(),
 });
 export const orderQuoteSchema = z
   .object({

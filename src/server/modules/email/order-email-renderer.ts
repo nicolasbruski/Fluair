@@ -1,5 +1,7 @@
 export const ORDER_EMAIL_TEMPLATE_VERSION = 'order-v1';
 
+import type { AppliedTaxComponentSnapshot } from '../../../shared/tax-components.js';
+
 export interface OrderEmailRenderInput {
   number: string;
   submittedAt: Date;
@@ -23,6 +25,7 @@ export interface OrderEmailRenderInput {
       ipi: { selected: boolean; rate: string; unitAmount: string };
       totalUnitAmount: string;
     } | null;
+    taxComponents?: AppliedTaxComponentSnapshot[];
     subtotal: string;
   }>;
 }
@@ -87,6 +90,24 @@ function formatDateTime(value: Date): string {
   return `${part('day')}/${part('month')}/${part('year')} as ${part('hour')}:${part('minute')}h`;
 }
 
+function taxDescription(item: OrderEmailRenderInput['items'][number]): string {
+  const components = item.taxComponents ?? [];
+  if (components.length) {
+    return components
+      .map((component) => {
+        const rate = component.rate ? ` ${Number(component.rate).toLocaleString('pt-BR')}%` : '';
+        const status = !component.selected
+          ? 'não selecionado'
+          : component.includedInPrice
+            ? `incluído (${formatMoney(component.unitAmount)})`
+            : formatMoney(component.unitAmount);
+        return `${component.code}${rate}: ${status}`;
+      })
+      .join(' · ');
+  }
+  return '';
+}
+
 export class OrderEmailRenderer {
   readonly version = ORDER_EMAIL_TEMPLATE_VERSION;
 
@@ -100,13 +121,13 @@ export class OrderEmailRenderer {
 <td style="padding:8px;border:1px solid #d7dde5">${escapeHtml(cleanText(item.reference || '—'))}</td>
 <td style="padding:8px;border:1px solid #d7dde5;text-align:right">${escapeHtml(formatQuantity(item.quantity))}${item.unit ? ` ${escapeHtml(cleanText(item.unit))}` : ''}</td>
 <td style="padding:8px;border:1px solid #d7dde5;text-align:right">${escapeHtml(formatMoney(item.negotiatedUnitPrice))}</td>
-<td style="width:145px;padding:8px;border:1px solid #d7dde5;text-align:right;white-space:nowrap">${escapeHtml(formatMoney(item.finalUnitPrice ?? item.negotiatedUnitPrice))}</td>
+<td style="width:145px;padding:8px;border:1px solid #d7dde5;text-align:right">${escapeHtml(formatMoney(item.finalUnitPrice ?? item.negotiatedUnitPrice))}${taxDescription(item) ? `<br><small>${escapeHtml(taxDescription(item))}</small>` : ''}</td>
 <td style="width:165px;padding:8px;border:1px solid #d7dde5;text-align:right;white-space:nowrap">${escapeHtml(formatMoney(item.subtotal))}</td>
 </tr>`,
       )
       .join('');
     const location = [input.customer.city, input.customer.state].filter(Boolean).join(' / ');
-    const note = input.note ? cleanText(input.note) : 'Sem observacao.';
+    const note = input.note ? cleanText(input.note) : 'Sem observação.';
     const summaryRow = `<tr>
 <td colspan="5" style="padding:8px;border:1px solid #d7dde5;background:#f8fafc"></td>
 <td style="width:145px;padding:10px 8px;border:1px solid #d7dde5;background:#f8fafc;text-align:right;vertical-align:middle;white-space:nowrap"><strong>Total de itens:</strong> ${escapeHtml(formatQuantity(input.totalQuantity))}</td>
@@ -117,10 +138,10 @@ export class OrderEmailRenderer {
 <p><strong>Cliente:</strong> ${escapeHtml(cleanText(input.customer.code))} - ${escapeHtml(cleanText(input.customer.name))}${location ? `<br><strong>Local:</strong> ${escapeHtml(cleanText(location))}` : ''}</p>
 <p><strong>Emissor:</strong> ${escapeHtml(cleanText(input.creator.name))} (${escapeHtml(cleanText(input.creator.email))})<br><strong>Data:</strong> ${escapeHtml(formatDateTime(input.submittedAt))}</p>
 <table style="width:100%;border-collapse:collapse"><thead><tr><th style="padding:8px;border:1px solid #d7dde5">Codigo</th><th style="padding:8px;border:1px solid #d7dde5">Descricao</th><th style="padding:8px;border:1px solid #d7dde5">Referência</th><th style="padding:8px;border:1px solid #d7dde5">Quantidade</th><th style="padding:8px;border:1px solid #d7dde5">Preço unitário</th><th style="width:145px;padding:8px;border:1px solid #d7dde5;white-space:nowrap">Preço com impostos</th><th style="width:165px;padding:8px;border:1px solid #d7dde5;white-space:nowrap">Subtotal</th></tr></thead><tbody>${rows}${summaryRow}</tbody></table>
-<p><strong>Observacao:</strong><br>${escapeHtml(note).replaceAll('\n', '<br>')}</p></main></body></html>`;
+<p><strong>Observação:</strong><br>${escapeHtml(note).replaceAll('\n', '<br>')}</p></main></body></html>`;
     const itemLines = input.items.map(
       (item) =>
-        `- ${cleanText(item.code)} | ${cleanText(item.description)} | Referência: ${cleanText(item.reference || '—')} | ${formatQuantity(item.quantity)}${item.unit ? ` ${cleanText(item.unit)}` : ''} | Preço unitário: ${formatMoney(item.negotiatedUnitPrice)} | Preço com impostos: ${formatMoney(item.finalUnitPrice ?? item.negotiatedUnitPrice)} | Subtotal: ${formatMoney(item.subtotal)}`,
+        `- ${cleanText(item.code)} | ${cleanText(item.description)} | Referência: ${cleanText(item.reference || '—')} | ${formatQuantity(item.quantity)}${item.unit ? ` ${cleanText(item.unit)}` : ''} | Preço unitário: ${formatMoney(item.negotiatedUnitPrice)} | Preço com impostos: ${formatMoney(item.finalUnitPrice ?? item.negotiatedUnitPrice)}${taxDescription(item) ? ` | Tributos: ${taxDescription(item)}` : ''} | Subtotal: ${formatMoney(item.subtotal)}`,
     );
     const text = [
       `Pedido ${input.number}`,
@@ -134,7 +155,7 @@ export class OrderEmailRenderer {
       '',
       `Total de itens: ${formatQuantity(input.totalQuantity)}`,
       `Valor Total: ${formatMoney(input.totalAmount)}`,
-      `Observacao: ${note}`,
+      `Observação: ${note}`,
     ].join('\n');
     return { subject, html, text };
   }

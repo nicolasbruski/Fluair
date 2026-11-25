@@ -4,11 +4,13 @@ import type { AuthenticatedUser } from '../../../shared/auth.js';
 import { getRequestId } from '../../middleware/request-context.js';
 import { requireAnyPermission, requirePermission } from '../auth/auth.middleware.js';
 import type { AuthService } from '../auth/auth.service.js';
-import { spreadsheetUpload } from '../pricing/upload.js';
+import { DEFAULT_MAX_SPREADSHEET_SIZE, spreadsheetUpload } from '../pricing/upload.js';
 import {
   activeVersionSchema,
   createPriceListSchema,
   expectedFileHashSchema,
+  manualImageConflictPolicySchema,
+  previewFingerprintSchema,
   priceListIdSchema,
   priceListStructureQuerySchema,
   standaloneProductParamsSchema,
@@ -29,6 +31,7 @@ export function createPriceListsRouter(
   auth: AuthService,
   priceLists: PriceListsService,
   standaloneProducts?: StandaloneProductsService,
+  spreadsheetMaxBytes = DEFAULT_MAX_SPREADSHEET_SIZE,
 ): Router {
   const router = Router();
   router.use((_req, res, next) => {
@@ -36,8 +39,15 @@ export function createPriceListsRouter(
     next();
   });
 
-  router.get('/', requireAnyPermission(auth, ['matrix.view', 'matrix.manage']), async (_req, res) =>
-    res.status(200).json(await priceLists.list()),
+  router.get(
+    '/',
+    requireAnyPermission(auth, ['matrix.view', 'matrix.manage']),
+    async (_req, res) => {
+      const response = await priceLists.list();
+      res.status(200).json({
+        data: { ...response.data, spreadsheetMaxBytes },
+      });
+    },
   );
   router.post('/', requirePermission(auth, 'matrix.manage'), async (req, res) => {
     res
@@ -47,10 +57,21 @@ export function createPriceListsRouter(
   router.post(
     '/:id/import/preview',
     requirePermission(auth, 'matrix.manage'),
-    express.raw({ type: 'application/octet-stream', limit: '10mb' }),
+    express.raw({ type: 'application/octet-stream', limit: spreadsheetMaxBytes }),
     async (req, res) => {
       const { id } = priceListIdSchema.parse(req.params);
-      res.status(200).json(await priceLists.previewImport(id, spreadsheetUpload(req)));
+      const manualImageConflictPolicy = manualImageConflictPolicySchema.parse(
+        req.header('x-manual-image-conflict-policy'),
+      );
+      res
+        .status(200)
+        .json(
+          await priceLists.previewImport(
+            id,
+            spreadsheetUpload(req, spreadsheetMaxBytes),
+            manualImageConflictPolicy,
+          ),
+        );
     },
   );
   router.get(
@@ -65,18 +86,26 @@ export function createPriceListsRouter(
   router.post(
     '/:id/import/confirm',
     requirePermission(auth, 'matrix.manage'),
-    express.raw({ type: 'application/octet-stream', limit: '10mb' }),
+    express.raw({ type: 'application/octet-stream', limit: spreadsheetMaxBytes }),
     async (req, res) => {
       const { id } = priceListIdSchema.parse(req.params);
       const expectedFileHash = expectedFileHashSchema.parse(req.header('x-expected-file-hash'));
+      const expectedPreviewFingerprint = previewFingerprintSchema.parse(
+        req.header('x-preview-fingerprint'),
+      );
+      const manualImageConflictPolicy = manualImageConflictPolicySchema.parse(
+        req.header('x-manual-image-conflict-policy'),
+      );
       res
         .status(201)
         .json(
           await priceLists.confirmImport(
             id,
             expectedFileHash,
-            spreadsheetUpload(req),
+            expectedPreviewFingerprint,
+            spreadsheetUpload(req, spreadsheetMaxBytes),
             context(res, req),
+            manualImageConflictPolicy,
           ),
         );
     },

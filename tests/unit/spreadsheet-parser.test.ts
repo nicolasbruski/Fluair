@@ -203,22 +203,15 @@ describe('parser de planilhas de preço', () => {
       workbook([
         ['Código', 'Descrição', 'Referência', 'Valor', 'PIS', 'Cofins', 'IPI', 'ICMS'],
         [],
-        [
-          'PRD_01',
-          'Produto\nde teste',
-          'REF\n01',
-          'R$ 1.234,56',
-          '1,65%',
-          '7,60%',
-          '3,25%',
-          '12%',
-        ],
+        ['PRD_01', 'Produto\nde teste', 'REF\n01', 'R$ 1.234,56', '1,65%', '7,60%', '3,25%', '12%'],
       ]),
     );
 
     expect(result).toEqual({
       type: 'STANDALONE_PRODUCT',
       warnings: [],
+      sourceRowCount: 3,
+      effectiveRowCount: 1,
       items: [
         expect.objectContaining({
           code: 'PRD_01',
@@ -262,7 +255,105 @@ describe('parser de planilhas de preço', () => {
     expect(parsePriceListWorkbook('KIT_COMPONENT', structured).type).toBe('KIT_COMPONENT');
     expectSpreadsheetError(
       () => parsePriceListWorkbook('STANDALONE_PRODUCT', structured),
-      'STANDALONE_PRODUCT_HEADER_NOT_FOUND',
+      'IMPORT_PROFILE_NOT_FOUND',
+    );
+  });
+
+  it('detecta catálogo comercial por conteúdo, com imagem opcional e tributo combinado preservado', () => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      book,
+      XLSX.utils.aoa_to_sheet([
+        ['Lista sintética'],
+        ['', 'IPI', 'ICMS', 'PIS/COFINS'],
+        [],
+        ['', '3,25%', '12%', '9,25%', 'Preço Unitário'],
+        ['Imagem', 'Código', 'Descrição', 'Referência', 'Informações Técnicas'],
+        ['', 'CAT-01', 'Produto A', 'REF-A', 'Dados técnicos', '3,25', '12,00', '9,25', '100,00'],
+        ['', 'CAT-02', 'Produto B', 'REF-B', '', '0', '0', '0', '0', 'auxiliar'],
+        ['', '', '', '', ''],
+      ]),
+      'Nome irrelevante',
+    );
+    const ods = Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'ods' }) as Uint8Array);
+    const result = parsePriceListWorkbook('STANDALONE_PRODUCT', ods);
+
+    expect(result).toMatchObject({
+      format: 'ODS',
+      profile: 'COMMERCIAL_CATALOG_V1',
+      sheetName: 'Nome irrelevante',
+      items: [
+        {
+          code: 'CAT-01',
+          technicalInformation: 'Dados técnicos',
+          unitPrice: 100,
+          commerciallyAvailable: true,
+          taxComponents: [
+            { code: 'IPI', rate: 3.25, sourceUnitAmount: 3.25 },
+            { code: 'ICMS', rate: 12, sourceUnitAmount: 12 },
+            { code: 'PIS_COFINS', rate: 9.25, sourceUnitAmount: 9.25 },
+          ],
+        },
+        { code: 'CAT-02', commerciallyAvailable: false },
+      ],
+    });
+    expect(result.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'TECHNICAL_INFORMATION_MISSING',
+          row: 7,
+          sheet: 'Nome irrelevante',
+        }),
+        expect.objectContaining({ code: 'ZERO_PRICE_ITEM', row: 7 }),
+        expect.objectContaining({ code: 'UNKNOWN_COLUMN_IGNORED', column: 10 }),
+      ]),
+    );
+
+    const withoutImage = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      withoutImage,
+      XLSX.utils.aoa_to_sheet([
+        ['Lista sintética'],
+        ['IPI', 'ICMS', 'PIS/COFINS'],
+        ['3,25%', '12%', '9,25%', 'Preço Unitário'],
+        ['Código', 'Descrição', 'Referência', 'Informações Técnicas'],
+        ['CAT-03', 'Produto C', 'REF-C', 'Dados', '1', '2', '3', '10'],
+      ]),
+      'Sem imagem',
+    );
+    const withoutImageOds = Buffer.from(
+      XLSX.write(withoutImage, { type: 'buffer', bookType: 'ods' }) as Uint8Array,
+    );
+    expect(parsePriceListWorkbook('STANDALONE_PRODUCT', withoutImageOds).items[0]).toMatchObject({
+      code: 'CAT-03',
+      description: 'Produto C',
+      reference: 'REF-C',
+      technicalInformation: 'Dados',
+      unitPrice: 10,
+    });
+  });
+
+  it('seleciona a aba pelo conteúdo e rejeita múltiplas abas compatíveis', () => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([]), 'Vazia');
+    const validRows = [
+      ['Código', 'Descrição', 'Valor Mínimo', 'Valor Normal'],
+      ['A-1', 'Produto', 1, 2],
+    ];
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(validRows), 'Dados sem nome fixo');
+    const one = Buffer.from(XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array);
+    expect(parsePriceListWorkbook('KIT_COMPONENT', one)).toMatchObject({
+      profile: 'FLAT_KIT_COMPONENT_V1',
+      sheetName: 'Dados sem nome fixo',
+    });
+
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(validRows), 'Outra');
+    const ambiguous = Buffer.from(
+      XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array,
+    );
+    expectSpreadsheetError(
+      () => parsePriceListWorkbook('KIT_COMPONENT', ambiguous),
+      'IMPORT_PROFILE_AMBIGUOUS',
     );
   });
 

@@ -15,7 +15,7 @@ const customers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000001',
     code: 'C01619',
     legalName: 'Expresso Figueiredo',
-    cnpj: '12345678000190',
+    taxId: '04252011000110',
     city: 'São Paulo',
     state: 'SP',
     segment: 'FROTISTA',
@@ -33,7 +33,7 @@ const customers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000002',
     code: 'C00722',
     legalName: 'Lider Sul Ltda',
-    cnpj: '98765432000110',
+    taxId: '11222333000181',
     city: 'Curitiba',
     state: 'PR',
     segment: 'POSTO DE SERVICO',
@@ -51,7 +51,7 @@ const customers: Customer[] = [
     id: '10000000-0000-4000-8000-000000000003',
     code: 'C09999',
     legalName: 'Cliente Desativado',
-    cnpj: null,
+    taxId: null,
     city: null,
     state: null,
     segment: null,
@@ -478,7 +478,7 @@ test('pré-cadastra e seleciona um cliente na tela de Pedidos', async ({ page })
     id: '10000000-0000-4000-8000-000000000010',
     code: 'PRE-1234567890ABCDEF',
     legalName: 'Cliente Rápido Ltda',
-    cnpj: null,
+    taxId: null,
     city: null,
     state: null,
     segment: null,
@@ -661,7 +661,7 @@ test('busca e seleciona clientes ativos do cadastro real na tela de Pedidos', as
   await expect(page.locator('.cliente-select-avatar')).toHaveCount(0);
   await expect(page.locator('#pedidoClienteTriggerLabel')).toHaveText('Lider Sul Ltda');
   await expect(page.locator('#pedidoClienteTriggerMeta')).toHaveText(
-    'CNPJ: 98.765.432/0001-10 · Cidade/Estado: Curitiba/PR',
+    'CPF/CNPJ: 11.222.333/0001-81 · Cidade/Estado: Curitiba/PR',
   );
   await expect(page.locator('#pedido-client-clear')).toHaveCSS('display', 'flex');
   await expect(page.locator('#pedido-client-clear')).toBeVisible();
@@ -1347,12 +1347,25 @@ test('carrega o catálogo agregado e monta carrinho misto rastreável', async ({
   await expect(page.getByLabel('Aplicar ICMS de 3% em K-200')).toBeChecked();
   await expect(page.getByLabel('Aplicar IPI de 4% em K-200')).toBeChecked();
   await expect(page.getByLabel('Aplicar IPI de 5% em P-100')).toBeChecked();
+  const cartSubtotalBox = await page
+    .locator('#pedidoItems .order-cart-subtotal')
+    .first()
+    .boundingBox();
+  const cartTaxLabelBox = await page
+    .locator('#pedidoItems .order-cart-tax-header > label')
+    .first()
+    .boundingBox();
+  expect(cartSubtotalBox).not.toBeNull();
+  expect(cartTaxLabelBox).not.toBeNull();
+  expect(cartSubtotalBox!.width).toBeGreaterThanOrEqual(220);
+  expect(cartTaxLabelBox!.width).toBeGreaterThan(300);
   await page.getByLabel('Preço unitário de P-100').fill('30,00');
   await expect(page.locator('#pedidoSubNor')).toHaveText(/R\$\s*168,90/);
   await page.getByRole('button', { name: 'Adicionar mais itens' }).click();
   await drawer.getByRole('searchbox', { name: 'Buscar itens do pedido' }).fill('REF-X');
   await expect.poll(() => catalogSearches).toContain('REF-X');
   await drawer.getByRole('button', { name: 'Fechar' }).click();
+  await page.setViewportSize({ width: 935, height: 760 });
   await page.getByRole('button', { name: 'Gerar pedido' }).click();
   const review = page.locator('#order-review-modal');
   await expect(page.locator('#order-quote-feedback')).toContainText('Cotação validada');
@@ -1360,6 +1373,21 @@ test('carrega o catálogo agregado e monta carrinho misto rastreável', async ({
   await expect(review).toContainText('nicolasbruski7@gmail.com');
   await expect(review).toContainText('Referência: KRE-200');
   await expect(review).toContainText('Referência: REF-X');
+  const firstReviewItem = review.locator('.order-review-item').first();
+  const [reviewCopyBox, reviewValuesBox, reviewTotalBox, reviewTaxesBox] = await Promise.all([
+    firstReviewItem.locator(':scope > :first-child').boundingBox(),
+    firstReviewItem.locator('.order-review-item-values').boundingBox(),
+    firstReviewItem.locator('.order-review-item-total').boundingBox(),
+    firstReviewItem.locator('.order-review-item-taxes').boundingBox(),
+  ]);
+  expect(reviewCopyBox).not.toBeNull();
+  expect(reviewValuesBox).not.toBeNull();
+  expect(reviewTotalBox).not.toBeNull();
+  expect(reviewTaxesBox).not.toBeNull();
+  expect(reviewCopyBox!.width).toBeGreaterThan(800);
+  expect(reviewValuesBox!.width).toBeGreaterThan(800);
+  expect(reviewValuesBox!.y).toBeGreaterThan(reviewCopyBox!.y + reviewCopyBox!.height);
+  expect(reviewTaxesBox!.y).toBeGreaterThanOrEqual(reviewTotalBox!.y + reviewTotalBox!.height);
   expect(createdOrders).toBe(0);
   await review.getByRole('button', { name: 'Voltar e revisar' }).click();
   expect(createdOrders).toBe(0);

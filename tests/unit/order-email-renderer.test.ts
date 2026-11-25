@@ -131,4 +131,56 @@ describe('OrderEmailRenderer', () => {
     expect(rendered.text).toContain('Preço com impostos: R$ 118,50');
     expect(rendered.text).not.toContain('PIS');
   });
+
+  it('renderiza o snapshot normalizado sem consultar a lista atual', () => {
+    const rendered = new OrderEmailRenderer().render({
+      number: 'PED-2026-000004',
+      submittedAt: new Date('2026-11-20T12:00:00.000Z'),
+      customer: { code: 'CLI-4', name: 'Cliente', city: null, state: null },
+      creator: { name: 'Ana', email: 'ana@example.com' },
+      note: null,
+      totalQuantity: '1.0000',
+      totalAmount: '113.2500',
+      items: [
+        {
+          code: 'P-4',
+          description: 'Produto com fotografia fiscal',
+          reference: null,
+          quantity: '1.0000',
+          unit: 'UN',
+          negotiatedUnitPrice: '100.0000',
+          finalUnitPrice: '113.2500',
+          taxComponents: [
+            {
+              code: 'PIS_COFINS',
+              calculationMode: 'RATE_ON_UNIT_PRICE',
+              selected: true,
+              rate: '9.25000000',
+              sourceUnitAmount: '9.25000000',
+              taxBase: '100.00000000',
+              unitAmount: '9.25000000',
+              includedInPrice: false,
+              displayOrder: 1,
+            },
+            {
+              code: 'IPI',
+              calculationMode: 'FIXED_SOURCE_UNIT_AMOUNT',
+              selected: true,
+              rate: '3.25000000',
+              sourceUnitAmount: '4.00000000',
+              taxBase: null,
+              unitAmount: '4.00000000',
+              includedInPrice: false,
+              displayOrder: 2,
+            },
+          ],
+          subtotal: '113.2500',
+        },
+      ],
+    });
+
+    expect(rendered.html).toContain('PIS_COFINS 9,25%: R$ 9,25');
+    expect(rendered.html).toContain('IPI 3,25%: R$ 4,00');
+    expect(rendered.text).toContain('Tributos: PIS_COFINS 9,25%: R$ 9,25 · IPI 3,25%: R$ 4,00');
+  });
 });

@@ -1,13 +1,25 @@
 import type { LastOrderPrice } from './last-order-price.js';
 import type { NullableImageReference } from './media.js';
+import type { PriceListTaxComponentSnapshot, TaxCalculationMode } from './tax-components.js';
 
 export const PRICE_LIST_TYPES = ['KIT_COMPONENT', 'STANDALONE_PRODUCT'] as const;
 export type PriceListTypeCode = (typeof PRICE_LIST_TYPES)[number];
+
+export const PRICE_LIST_IMPORT_PROFILES = [
+  'FLAT_STANDALONE_V1',
+  'FLAT_KIT_COMPONENT_V1',
+  'COMMERCIAL_CATALOG_V1',
+] as const;
+export type PriceListImportProfile = (typeof PRICE_LIST_IMPORT_PROFILES)[number];
+
+export const SPREADSHEET_FORMATS = ['XLS', 'XLSX', 'ODS'] as const;
+export type SpreadsheetFormatCode = (typeof SPREADSHEET_FORMATS)[number];
 
 export interface SpreadsheetDiagnostic {
   severity: 'ERROR' | 'WARNING';
   code: string;
   message: string;
+  sheet?: string;
   row?: number;
   column?: number;
   field?: string;
@@ -48,8 +60,10 @@ export interface PriceListDto {
 }
 
 export interface PriceListsEnvelope {
-  data: { priceLists: PriceListDto[] };
+  data: { priceLists: PriceListDto[]; spreadsheetMaxBytes?: number };
 }
+
+export type ManualImageConflictPolicy = 'KEEP_CURRENT' | 'USE_SOURCE';
 
 export interface PriceListEnvelope {
   data: { priceList: PriceListDto };
@@ -58,18 +72,127 @@ export interface PriceListEnvelope {
 export interface PriceListImportSummary {
   priceListId: string;
   version: PriceListVersionDto;
+  itemCount: number;
+  skippedRowCount?: number;
+  unavailableItemCount: number;
+  taxComponentCount: number;
+  imageSummary: PriceListImportPersistedImageSummary;
   warnings: SpreadsheetDiagnostic[];
 }
 
+export interface PriceListImportPersistedImageSummary {
+  createdCount: number;
+  reusedCount: number;
+  preservedCurrentCount: number;
+  incompatibleCount: number;
+}
+
 export interface PriceListImportPreview {
-  priceList: Pick<PriceListDto, 'id' | 'code' | 'name' | 'type'>;
+  priceList: Pick<
+    PriceListDto,
+    | 'id'
+    | 'code'
+    | 'name'
+    | 'type'
+    | 'minimumOrderQuantity'
+    | 'maximumOrderQuantity'
+    | 'customerClasses'
+    | 'customerSegments'
+  >;
   fileName: string;
   fileSize: number;
   fileHash: string;
+  format?: SpreadsheetFormatCode;
+  sheetName?: string;
+  profile?: PriceListImportProfile;
   valid: boolean;
+  sourceRowCount?: number;
+  effectiveRowCount?: number;
+  skippedRowCount?: number;
   itemCount: number;
+  uniqueCodeCount?: number;
+  duplicateCodeCount?: number;
+  zeroPriceCount?: number;
+  missingTechnicalInformationCount?: number;
+  recognizedColumns?: string[];
+  ignoredColumns?: string[];
+  taxPolicy?: PriceListImportTaxPolicySummary;
+  taxSummary?: PriceListImportTaxSummary[];
+  productImpact?: PriceListImportProductImpact;
+  imageSummary?: PriceListImportImageSummary;
+  imageResults?: PriceListImportImageResult[];
+  imageFingerprint?: string;
+  manualImageConflictPolicy?: ManualImageConflictPolicy;
+  confirmationFingerprint?: string;
   errors: SpreadsheetDiagnostic[];
   warnings: SpreadsheetDiagnostic[];
+  diagnosticsTruncated?: boolean;
+  diagnosticTotal?: number;
+  diagnosticCount?: number;
+}
+
+export interface PriceListImportTaxPolicySummary {
+  code: string;
+  status: 'RESOLVED' | 'UNRESOLVED' | 'NOT_APPLICABLE';
+  monetaryTolerance: string | null;
+  rounding: 'HALF_UP' | null;
+  monetaryScale: number | null;
+  rateScale: number | null;
+  displayScale: number | null;
+  roundingScope: 'UNIT_COMPONENT' | null;
+  unresolvedComponents: string[];
+}
+
+export interface PriceListImportTaxSummary {
+  code: string;
+  calculationMode: TaxCalculationMode;
+  rate: string | null;
+  itemCount: number;
+  reconciledCount: number;
+  mismatchCount: number;
+  sourceAmountTotal: string | null;
+}
+
+export interface PriceListImportProductImpact {
+  newCount: number;
+  existingCount: number;
+  technicalInformationCreateCount: number;
+  technicalInformationUpdateCount: number;
+  technicalInformationPreserveCount: number;
+}
+
+export interface PriceListImportImageSummary {
+  referencedCount: number;
+  validCount: number;
+  incompatibleCount: number;
+  missingCount: number;
+  duplicateHashCount: number;
+  firstProductImageCount: number;
+  currentImageConflictCount: number;
+  reusableCurrentCount: number;
+  importedImageConflictCount: number;
+  manualImageConflictCount: number;
+  keptCurrentCount: number;
+  sourceBytes: number;
+  uniqueSourceBytes: number;
+}
+
+export type PriceListImportImageStatus =
+  | 'NEW_IMAGE'
+  | 'REUSE_CURRENT'
+  | 'REPLACE_IMPORTED'
+  | 'REPLACE_MANUAL'
+  | 'KEEP_MANUAL'
+  | 'NO_SOURCE_IMAGE'
+  | 'INCOMPATIBLE';
+
+export interface PriceListImportImageResult {
+  code: string;
+  row: number;
+  status: PriceListImportImageStatus;
+  sourceSha256: string | null;
+  representation: 'PNG' | 'JPEG' | 'WEBP' | 'EMF' | 'UNKNOWN' | null;
+  conflictPolicy: 'KEEP_CURRENT' | 'REPLACE_IMPORTED' | 'USE_SOURCE' | null;
 }
 
 export interface PriceListImportPreviewEnvelope {
@@ -86,13 +209,17 @@ export interface PriceListStructureItem {
   minimumPrice: string | null;
   normalPrice: string | null;
   reference: string | null;
+  technicalInformation?: string | null;
   unitPrice: string | null;
+  commerciallyAvailable?: boolean | null;
   pisRate: string;
   cofinsRate: string;
   ipiRate: string | null;
   ipiIncluded: boolean | null;
   icmsRate: string;
   sourceRow: number;
+  versionImage?: NullableImageReference;
+  taxComponents?: PriceListTaxComponentSnapshot[];
 }
 
 export interface PriceListStructureEnvelope {
@@ -316,6 +443,7 @@ export interface StandaloneProductCatalogItem {
   code: string;
   description: string;
   reference: string;
+  technicalInformation?: string | null;
   unitPrice: string;
   pisRate: string;
   cofinsRate: string;
@@ -323,12 +451,18 @@ export interface StandaloneProductCatalogItem {
   ipiIncluded: boolean;
   icmsRate: string;
   sourceRow: number;
+  commerciallyAvailable?: boolean | null;
+  taxComponents?: PriceListTaxComponentSnapshot[];
   image: NullableImageReference;
+  versionImage?: NullableImageReference;
 }
 
 export interface StandaloneProductCatalogEnvelope {
   data: {
-    priceList: Pick<PriceListDto, 'id' | 'code' | 'name' | 'type'>;
+    priceList: Pick<
+      PriceListDto,
+      'id' | 'code' | 'name' | 'type' | 'minimumOrderQuantity' | 'maximumOrderQuantity'
+    >;
     version: Pick<PriceListVersionDto, 'id' | 'version'>;
     products: StandaloneProductCatalogItem[];
   };
@@ -342,7 +476,10 @@ export interface StandaloneProductCatalogEnvelope {
 
 export interface StandaloneProductPriceEnvelope {
   data: {
-    priceList: Pick<PriceListDto, 'id' | 'code' | 'name' | 'type'>;
+    priceList: Pick<
+      PriceListDto,
+      'id' | 'code' | 'name' | 'type' | 'minimumOrderQuantity' | 'maximumOrderQuantity'
+    >;
     version: Pick<PriceListVersionDto, 'id' | 'version'>;
     product: StandaloneProductCatalogItem;
   };

@@ -1351,15 +1351,26 @@ function toggleFilterDD(e){
   e.stopPropagation();
   const dd=document.getElementById('filterDD');
   const btn=document.getElementById('filterBtn');
-  if(filterDDOpen){closeFilterDD();return;}
+  if(filterDDOpen)return;
   const rect=btn.getBoundingClientRect();
-  const tb=document.getElementById('mainToolbar');
-  const tbRect=tb.getBoundingClientRect();
-  dd.style.top=(rect.bottom-tbRect.top+6)+'px';
-  dd.style.left=(rect.left-tbRect.left)+'px';
-  tb.style.position='relative';
-  tb.appendChild(dd);
+  document.body.appendChild(dd);
+  dd.style.position='fixed';
   dd.style.display='block';
+  dd.style.right='auto';
+  dd.style.bottom='auto';
+  if(window.innerWidth<=760){
+    dd.style.left='8px';
+    dd.style.right='8px';
+    dd.style.top='auto';
+    dd.style.bottom='8px';
+  }else{
+    const margin=8;
+    const left=Math.min(Math.max(margin,rect.left),window.innerWidth-dd.offsetWidth-margin);
+    const fitsBelow=rect.bottom+6+dd.offsetHeight<=window.innerHeight-margin;
+    const top=fitsBelow?rect.bottom+6:Math.max(margin,rect.top-dd.offsetHeight-6);
+    dd.style.left=left+'px';
+    dd.style.top=top+'px';
+  }
   filterDDOpen=true;
   setTimeout(()=>document.addEventListener('click',closeFilterOnOutside),50);
 }

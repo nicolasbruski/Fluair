@@ -99,12 +99,34 @@ function cell(
   return td;
 }
 
+function openCalculation(calculationId: string): void {
+  const returnTo = `${window.location.pathname}${window.location.search}`;
+  window.history.pushState(
+    null,
+    '',
+    `/calculos/${encodeURIComponent(calculationId)}?returnTo=${encodeURIComponent(returnTo)}`,
+  );
+  window.show('detalhe');
+}
+
 function renderRows(calculations: CalculationSearchItem[]): void {
   const body = element<HTMLTableSectionElement>('#busca-tbody');
   body.replaceChildren();
   for (const calculation of calculations) {
     const row = body.insertRow();
     row.className = 'search-result-row';
+    row.tabIndex = 0;
+    row.setAttribute('role', 'link');
+    row.setAttribute('aria-label', `Abrir detalhes do cálculo ${calculation.kitCode}`);
+    row.addEventListener('click', (event) => {
+      if ((event.target as Element).closest('button, a, input, select, textarea')) return;
+      openCalculation(calculation.id);
+    });
+    row.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.target !== row) return;
+      event.preventDefault();
+      openCalculation(calculation.id);
+    });
     const photo = row.insertCell();
     photo.className = 'search-photo-cell';
     photo.dataset.label = 'Foto';
@@ -147,24 +169,6 @@ function renderRows(calculations: CalculationSearchItem[]): void {
     ).classList.add('reference-price');
     cell(row, dateTime(calculation.createdAt), 'Calculado em', 'color:var(--text2);font-size:12px');
     cell(row, calculation.createdBy, 'Por', 'font-size:12px;color:var(--text2)');
-    const actionCell = row.insertCell();
-    actionCell.className = 'search-result-action';
-    actionCell.dataset.label = 'Ação';
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn btn-ghost btn-xs';
-    button.textContent = 'Ver';
-    button.dataset.calculationId = calculation.id;
-    button.addEventListener('click', () => {
-      const returnTo = `${window.location.pathname}${window.location.search}`;
-      window.history.pushState(
-        null,
-        '',
-        `/calculos/${encodeURIComponent(calculation.id)}?returnTo=${encodeURIComponent(returnTo)}`,
-      );
-      window.show('detalhe');
-    });
-    actionCell.append(button);
   }
 }
 
@@ -172,7 +176,7 @@ function renderMessage(title: string, message: string, retry = false): void {
   const body = element<HTMLTableSectionElement>('#busca-tbody');
   const row = body.insertRow();
   const td = row.insertCell();
-  td.colSpan = 10;
+  td.colSpan = 9;
   td.className = 'search-result-state';
   const container = document.createElement('div');
   container.className = 'empty';

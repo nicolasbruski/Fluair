@@ -1,5 +1,6 @@
 import pino from 'pino';
 import request from 'supertest';
+import * as XLSX from 'xlsx';
 import { describe, expect, it, vi } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
@@ -24,6 +25,19 @@ const config: AppConfig = {
   LOGIN_BLOCK_MINUTES: 15,
   LOG_LEVEL: 'silent',
 };
+
+function validSpreadsheet(): Buffer {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    workbook,
+    XLSX.utils.aoa_to_sheet([
+      ['Código', 'Descrição', 'Valor Mínimo', 'Valor Normal'],
+      ['A-1', 'Produto sanitizado', 1, 2],
+    ]),
+    'Dados',
+  );
+  return Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Uint8Array);
+}
 
 function setup(
   rolePermissions: AccessUserRecord['rolePermissions'] = ['calculation.create', 'calculation.view'],
@@ -138,13 +152,14 @@ describe('contrato HTTP do cálculo dinâmico', () => {
     const listId = '20000000-0000-4000-8000-000000000001';
     const versionId = '30000000-0000-4000-8000-000000000001';
     const customerId = '40000000-0000-4000-8000-000000000001';
+    const spreadsheet = validSpreadsheet();
 
     await agent
       .post('/api/v1/calculations/preview/IMPLEMENTER')
       .set('Origin', config.APP_URL)
       .set('Content-Type', 'application/octet-stream')
       .set('x-file-name', 'folha.xlsx')
-      .send(Buffer.from('arquivo'))
+      .send(spreadsheet)
       .expect(400);
     await agent
       .post(
@@ -156,7 +171,7 @@ describe('contrato HTTP do cálculo dinâmico', () => {
       .set('Origin', config.APP_URL)
       .set('Content-Type', 'application/octet-stream')
       .set('x-file-name', 'folha.xlsx')
-      .send(Buffer.from('arquivo'))
+      .send(spreadsheet)
       .expect(400);
     expect(context.calculations.save).not.toHaveBeenCalled();
 
@@ -172,7 +187,7 @@ describe('contrato HTTP do cálculo dinâmico', () => {
       .set('Origin', config.APP_URL)
       .set('Content-Type', 'application/octet-stream')
       .set('x-file-name', 'folha.xlsx')
-      .send(Buffer.from('arquivo'))
+      .send(spreadsheet)
       .expect(200);
     expect(context.calculations.save).toHaveBeenCalledOnce();
   });
@@ -189,7 +204,7 @@ describe('contrato HTTP do cálculo dinâmico', () => {
     const versionId = '30000000-0000-4000-8000-000000000001';
     const customerId = '40000000-0000-4000-8000-000000000001';
     const currentImageId = '70000000-0000-4000-8000-000000000001';
-    const spreadsheet = Buffer.from('planilha binária');
+    const spreadsheet = validSpreadsheet();
     const image = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
     await agent

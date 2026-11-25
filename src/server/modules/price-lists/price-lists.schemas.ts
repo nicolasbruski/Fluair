@@ -68,3 +68,15 @@ export const expectedFileHashSchema = z
   .trim()
   .regex(/^[a-f0-9]{64}$/i, 'O hash esperado é inválido.')
   .transform((value) => value.toLowerCase());
+
+export const previewFingerprintSchema = z
+  .string()
+  .trim()
+  .regex(/^[a-f0-9]{64}$/i, 'O fingerprint da prévia é inválido.')
+  .transform((value) => value.toLowerCase())
+  .optional();
+
+export const manualImageConflictPolicySchema = z
+  .enum(['KEEP_CURRENT', 'USE_SOURCE'])
+  .optional()
+  .default('KEEP_CURRENT');

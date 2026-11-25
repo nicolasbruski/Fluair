@@ -27,7 +27,7 @@ const customer = {
   id: '10000000-0000-4000-8000-000000000001',
   code: 'CLIENTE-CODIGO-EXTENSO-0001',
   legalName: 'Cliente Industrial com Razao Social Excepcionalmente Longa Ltda.',
-  cnpj: '12345678000190',
+  taxId: '04252011000110',
   city: 'Sao Paulo',
   state: 'SP',
   segment: 'Industrial de grande porte e operacao nacional',
@@ -392,7 +392,7 @@ test('Pedido mantém rascunhos, drawer e carrinho misto operáveis', async ({ pa
     rows.first().getByLabel(new RegExp(`Preço unitário de ${product.code}`)),
   );
   await assertElementsDoNotOverlap(
-    rows.first().locator('.order-cart-tax-field'),
+    rows.first().locator('.order-cart-tax-header > label'),
     rows.first().locator('.order-cart-subtotal'),
   );
   const subtotalFits = await rows
@@ -400,6 +400,25 @@ test('Pedido mantém rascunhos, drawer e carrinho misto operáveis', async ({ pa
     .locator('.order-cart-subtotal')
     .evaluate((element) => element.scrollWidth <= element.clientWidth + 1);
   expect(subtotalFits).toBe(true);
+  if ((page.viewportSize()?.width ?? 0) > 900) {
+    const taxBox = await rows.first().locator('.order-cart-tax-field').boundingBox();
+    const quantityBox = await rows
+      .first()
+      .getByLabel(new RegExp(`Quantidade de ${product.code}`))
+      .boundingBox();
+    const taxLabelBox = await rows
+      .first()
+      .locator('.order-cart-tax-header > label')
+      .boundingBox();
+    const subtotalBox = await rows.first().locator('.order-cart-subtotal').boundingBox();
+    expect(taxBox).not.toBeNull();
+    expect(quantityBox).not.toBeNull();
+    expect(taxLabelBox).not.toBeNull();
+    expect(subtotalBox).not.toBeNull();
+    expect(Math.abs(taxBox!.x - quantityBox!.x)).toBeLessThanOrEqual(1);
+    expect(subtotalBox!.x).toBeGreaterThanOrEqual(taxLabelBox!.x + taxLabelBox!.width);
+    expect(subtotalBox!.y).toBeLessThan(taxLabelBox!.y + taxLabelBox!.height);
+  }
   await assertMinimumInteractiveArea(rows.first().locator('.order-cart-tax-option').first());
 
   await rows

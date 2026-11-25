@@ -23,6 +23,7 @@ export const LEGACY_CUSTOMER_SEGMENT_LABELS: Readonly<Record<string, string>> = 
   FLEET_OWNER: 'FROTISTA',
   IMPLEMENTER: 'IMPLEMENTADOR',
   SERVICE_STATION: 'POSTO DE SERVICO',
+  EXPORT: 'EXPORTACAO',
 };
 
 export function legacyCustomerSegmentLabel(segment: CustomerSegment): string {
@@ -40,6 +41,8 @@ export interface Customer {
   id: string;
   code: string;
   legalName: string;
+  taxId: string | null;
+  /** @deprecated Temporary response alias for cached clients. */
   cnpj?: string | null;
   city?: string | null;
   state?: string | null;

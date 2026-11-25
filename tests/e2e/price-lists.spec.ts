@@ -187,8 +187,8 @@ test('exibe IPI e ICMS de produto sem estrutura na escala percentual recebida', 
     .click();
 
   const row = page.locator('#price-list-structure-modal tbody tr');
-  await expect(row.locator('td').nth(5)).toHaveText('3,25%');
-  await expect(row.locator('td').nth(6)).toHaveText('12%');
+  await expect(row.locator('td').nth(7)).toHaveText('12%');
+  await expect(row.locator('td').nth(8)).toHaveText('3,25%');
 });
 
 async function mockBase(page: Page, getLists = () => priceLists()): Promise<void> {
@@ -383,15 +383,285 @@ test('prévia não ativa a versão e exige confirmação explícita, preservando
   });
   await card.getByRole('button', { name: 'Analisar arquivo' }).click();
   await expect(card.getByText('35 itens válidos')).toBeVisible();
-  await expect(card.getByText('1 aviso(s)')).toBeVisible();
+  await expect(card.getByText('Avisos (1)')).toBeVisible();
   expect(confirmed).toBe(0);
   await expect(card).toContainText('v2 · componentes-v2.xlsx · 20 itens');
 
-  await card.getByRole('button', { name: 'Confirmar importação e ativar' }).click();
+  await card.getByRole('button', { name: 'Confirmar importação e ativar' }).evaluate((button) => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
   await expect(card.getByRole('alert')).toContainText('Este arquivo já foi importado nesta lista.');
+  expect(
+    await card
+      .getByRole('alert')
+      .evaluate((alert) =>
+        alert.previousElementSibling?.matches('button[data-action="confirm-import"]'),
+      ),
+  ).toBe(true);
+  expect(confirmed).toBe(1);
   await card.getByRole('button', { name: 'Confirmar importação e ativar' }).click();
   await expect(page.locator(`[data-price-list="${kitListId}"]`)).toContainText(
     'v3 · componentes-v3.xlsx · 30 itens',
   );
   expect(confirmed).toBe(2);
+});
+
+test('explica junto ao botão por que uma prévia inválida não pode ser confirmada', async ({
+  page,
+}) => {
+  await mockBase(page);
+  await page.route(`**/api/v1/price-lists/${productListId}/import/preview`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: {
+          preview: {
+            priceList: {
+              id: productListId,
+              code: 'REVENDA_100_PLUS',
+              name: 'Revenda 100+',
+              type: 'STANDALONE_PRODUCT',
+            },
+            fileName: 'repo_mais100.ods',
+            fileSize: 100,
+            fileHash: 'd'.repeat(64),
+            valid: false,
+            itemCount: 408,
+            errors: [
+              {
+                severity: 'ERROR',
+                code: 'DUPLICATE_PRODUCT_CODE',
+                message: 'O código 702182 aparece mais de uma vez.',
+                row: 247,
+              },
+            ],
+            warnings: [],
+          },
+        },
+      }),
+    }),
+  );
+  await page.goto('/listas');
+
+  const card = page.locator(`[data-price-list="${productListId}"]`);
+  await card.locator('input[type="file"]').setInputFiles({
+    name: 'repo_mais100.ods',
+    mimeType: 'application/vnd.oasis.opendocument.spreadsheet',
+    buffer: Buffer.from('ods'),
+  });
+  await card.getByRole('button', { name: 'Analisar arquivo' }).click();
+
+  const confirm = card.getByRole('button', { name: 'Confirmar importação e ativar' });
+  await expect(confirm).toBeDisabled();
+  const status = card.locator(`#${await confirm.getAttribute('aria-describedby')}`);
+  await expect(status).toContainText('Confirmação bloqueada.');
+  await expect(status).toContainText('O código 702182 aparece mais de uma vez.');
+});
+
+test('prévia ODS apresenta resumos, localização de diagnósticos e invalida ao trocar política de imagem', async ({
+  page,
+}) => {
+  let previewRequests = 0;
+  let lastPolicy = '';
+  await mockBase(page);
+  await page.route(`**/api/v1/price-lists/${productListId}/import/preview`, (route) => {
+    previewRequests += 1;
+    lastPolicy = route.request().headers()['x-manual-image-conflict-policy'] ?? '';
+    return route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: {
+          preview: {
+            priceList: priceLists()[0],
+            fileName: 'catalogo.ods',
+            fileSize: 13_574_629,
+            fileHash: 'a'.repeat(64),
+            format: 'ODS',
+            sheetName: 'Geral 2026',
+            profile: 'COMMERCIAL_CATALOG_V1',
+            valid: true,
+            sourceRowCount: 410,
+            effectiveRowCount: 408,
+            itemCount: 408,
+            uniqueCodeCount: 408,
+            duplicateCodeCount: 0,
+            zeroPriceCount: 1,
+            missingTechnicalInformationCount: 2,
+            recognizedColumns: ['Código', 'Preço', 'IPI'],
+            ignoredColumns: ['Auxiliar'],
+            taxPolicy: {
+              code: 'COMMERCIAL_CATALOG_V1_APPROVED_2026_11_21',
+              status: 'RESOLVED',
+              monetaryTolerance: '0.01',
+              rounding: 'HALF_UP',
+              monetaryScale: 2,
+              rateScale: 2,
+              displayScale: 2,
+              roundingScope: 'UNIT_COMPONENT',
+              unresolvedComponents: [],
+            },
+            taxSummary: [
+              {
+                code: 'PIS_COFINS',
+                calculationMode: 'RATE_ON_UNIT_PRICE',
+                rate: '9.25',
+                itemCount: 408,
+                reconciledCount: 408,
+                mismatchCount: 0,
+                sourceAmountTotal: '1000.00',
+              },
+            ],
+            productImpact: {
+              newCount: 20,
+              existingCount: 388,
+              technicalInformationCreateCount: 20,
+              technicalInformationUpdateCount: 1,
+              technicalInformationPreserveCount: 387,
+            },
+            imageSummary: {
+              referencedCount: 311,
+              validCount: 310,
+              incompatibleCount: 1,
+              missingCount: 97,
+              duplicateHashCount: 113,
+              firstProductImageCount: 20,
+              currentImageConflictCount: 3,
+              reusableCurrentCount: 10,
+              importedImageConflictCount: 2,
+              manualImageConflictCount: 1,
+              keptCurrentCount: lastPolicy === 'USE_SOURCE' ? 0 : 1,
+              sourceBytes: 100,
+              uniqueSourceBytes: 80,
+            },
+            imageResults: [
+              {
+                code: 'PROD-001',
+                row: 12,
+                status: lastPolicy === 'USE_SOURCE' ? 'REPLACE_MANUAL' : 'KEEP_MANUAL',
+                sourceSha256: 'b'.repeat(64),
+                representation: 'PNG',
+                conflictPolicy: lastPolicy,
+              },
+            ],
+            manualImageConflictPolicy: lastPolicy,
+            confirmationFingerprint: 'c'.repeat(64),
+            errors: [],
+            warnings: [
+              {
+                severity: 'WARNING',
+                code: 'ZERO_PRICE_ITEM',
+                message: 'Produto indisponível para venda.',
+                sheet: 'Geral 2026',
+                row: 42,
+                column: 7,
+                field: 'unitPrice',
+              },
+            ],
+            diagnosticsTruncated: true,
+            diagnosticCount: 1,
+            diagnosticTotal: 4,
+          },
+        },
+      }),
+    });
+  });
+  await page.goto('/listas');
+
+  const card = page.locator(`[data-price-list="${productListId}"]`);
+  await expect(card.locator('input[type="file"]')).toHaveAttribute('accept', '.xls,.xlsx,.ods');
+  await expect(card).toContainText('limite 30 MB');
+  await card.locator('input[type="file"]').setInputFiles({
+    name: 'catalogo.ods',
+    mimeType: 'application/vnd.oasis.opendocument.spreadsheet',
+    buffer: Buffer.from('ods'),
+  });
+  await card.getByRole('button', { name: 'Analisar arquivo' }).click();
+
+  await expect(card).toContainText('Catálogo comercial');
+  await expect(card).toContainText('Geral 2026');
+  await expect(card).toContainText('PIS_COFINS');
+  await expect(card).toContainText('Conflitos manuais');
+  await expect(card).toContainText('aba Geral 2026, linha 42, coluna 7, campo unitPrice');
+  await expect(card).toContainText('Diagnósticos truncados');
+  await card.getByLabel('Substituir pelas imagens da planilha').click();
+  await expect(card).not.toContainText('Prévia da importação');
+  await expect(card.getByRole('alert')).toContainText('política de imagens mudou');
+  await card.getByRole('button', { name: 'Analisar arquivo' }).click();
+  expect(previewRequests).toBe(2);
+  expect(lastPolicy).toBe('USE_SOURCE');
+  await expect(card.getByLabel('Substituir pelas imagens da planilha')).toBeChecked();
+});
+
+test('usuário sem matrix.manage apenas consulta listas e não recebe controles de importação', async ({
+  page,
+}) => {
+  await mockSession(page, ['matrix.view']);
+  await page.route('**/api/v1/price-lists', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ data: { priceLists: priceLists() } }),
+    }),
+  );
+  await page.goto('/listas');
+
+  await expect(page.locator('[data-import-panel]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '+ Nova lista' })).toBeHidden();
+});
+
+test('prévia permanece legível sem overflow global em viewport móvel', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockBase(page);
+  await page.route(`**/api/v1/price-lists/${kitListId}/import/preview`, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        data: {
+          preview: {
+            priceList: priceLists()[1],
+            fileName: 'nome-muito-longo-da-lista-de-precos-para-validar-quebra.xlsx',
+            fileSize: 2048,
+            fileHash: 'd'.repeat(64),
+            format: 'XLSX',
+            sheetName: 'Produtos',
+            profile: 'FLAT_KIT_COMPONENT_V1',
+            valid: true,
+            itemCount: 35,
+            taxSummary: [
+              {
+                code: 'ICMS',
+                calculationMode: 'RATE_ON_UNIT_PRICE',
+                rate: '12',
+                itemCount: 35,
+                reconciledCount: 35,
+                mismatchCount: 0,
+                sourceAmountTotal: null,
+              },
+            ],
+            errors: [],
+            warnings: [],
+            confirmationFingerprint: 'e'.repeat(64),
+          },
+        },
+      }),
+    }),
+  );
+  await page.goto('/listas');
+
+  const card = page.locator(`[data-price-list="${kitListId}"]`);
+  await card.locator('input[type="file"]').setInputFiles({
+    name: 'mobile.xlsx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: Buffer.from('xlsx'),
+  });
+  await card.getByRole('button', { name: 'Analisar arquivo' }).click();
+  await expect(card.getByText('Prévia da importação')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  );
+  await expect(card.getByRole('button', { name: 'Confirmar importação e ativar' })).toBeVisible();
 });

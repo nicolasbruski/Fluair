@@ -3,6 +3,8 @@ dist/
 coverage/
 playwright-report/
 test-results/
+excel-exemplo/
+listas-exemplo/
 .env
 .env.*
 !.env.example

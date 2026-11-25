@@ -65,6 +65,15 @@ test('não exibe cálculos demonstrativos na Busca', async ({ page }) => {
 
 test('exibe e ordena os cálculos salvos preservando os filtros na URL', async ({ page }) => {
   const requests: string[] = [];
+  await page.route(
+    '**/api/v1/calculations/50000000-0000-4000-8000-000000000001',
+    (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: { message: 'Detalhe indisponível no cenário de Busca.' } }),
+      }),
+  );
   await page.route('**/api/v1/calculations?**', (route) => {
     requests.push(route.request().url());
     return route.fulfill({
@@ -127,7 +136,20 @@ test('exibe e ordena os cálculos salvos preservando os filtros na URL', async (
   await expect(cells.nth(5)).toHaveText('R$ 4.287,50');
   await expect(cells.nth(6)).toHaveText('R$ 5.130,00');
   await expect(cells.nth(8)).toHaveText('Samara');
-  await expect(cells.nth(9).getByRole('button', { name: 'Ver' })).toBeVisible();
+  await expect(cells).toHaveCount(9);
+  await expect(searchScreen.getByRole('button', { name: 'Ver' })).toHaveCount(0);
+  await expect(searchScreen.locator('.search-result-row')).toHaveAttribute('role', 'link');
+
+  await expect(searchScreen.locator('#busca-table')).toHaveCSS('min-width', '1240px');
+  const searchGridSize = await searchScreen.locator('.search-table-region').evaluate((region) => ({
+    clientWidth: region.clientWidth,
+    scrollWidth: region.scrollWidth,
+  }));
+  expect(searchGridSize.scrollWidth).toBeLessThanOrEqual(searchGridSize.clientWidth);
+  await expect(cells.nth(1)).toHaveCSS('min-width', '140px');
+  await expect(cells.nth(3)).toHaveCSS('min-width', '170px');
+  await expect(cells.nth(5)).toHaveCSS('min-width', '145px');
+  await expect(cells.nth(6)).toHaveCSS('min-width', '145px');
 
   await searchScreen.locator('#busca-q').fill('condensador');
   await expect(page).toHaveURL(/q=condensador/);
@@ -149,4 +171,9 @@ test('exibe e ordena os cálculos salvos preservando os filtros na URL', async (
   await page.reload();
   await expect(priceVisibility).toBeChecked();
   await expect(searchScreen.locator('#bsh-tabMin')).toBeHidden();
+
+  await searchScreen.locator('.search-result-row').click();
+  await expect(page).toHaveURL(
+    /\/calculos\/50000000-0000-4000-8000-000000000001\?returnTo=/,
+  );
 });

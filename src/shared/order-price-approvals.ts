@@ -1,5 +1,6 @@
 import type { PriceListTypeCode } from './pricing.js';
 import type { OrderAppliedTaxes, OrderTaxBreakdown } from './orders.js';
+import type { AppliedTaxComponentSnapshot } from './tax-components.js';
 
 export const ORDER_PRICE_APPROVAL_STATUSES = [
   'PENDING',
@@ -58,6 +59,8 @@ export interface OrderPriceApprovalItemSnapshot {
   negotiatedUnitPrice: string;
   finalUnitPrice?: string;
   taxes?: OrderTaxBreakdown | null;
+  /** Authoritative for new approvals; absent on legacy rows. */
+  taxComponents?: AppliedTaxComponentSnapshot[];
   minimumSubtotal: string;
   negotiatedSubtotal: string;
   exceptionUnitAmount: string;

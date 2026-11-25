@@ -1,4 +1,5 @@
 import type { NullableImageReference } from './media.js';
+import type { PriceListTaxComponentSnapshot } from './tax-components.js';
 
 export const CATALOG_FILTERS = ['ALL', 'KITS', 'PRODUCTS', 'WITHOUT_IMAGE'] as const;
 export type CatalogFilter = (typeof CATALOG_FILTERS)[number];
@@ -7,6 +8,17 @@ export interface CatalogOrigin {
   id: string;
   code: string;
   name: string;
+}
+
+export interface CatalogProductOffer {
+  priceList: CatalogOrigin & {
+    minimumOrderQuantity: number | null;
+    maximumOrderQuantity: number | null;
+  };
+  version: { id: string; version: number };
+  unitPrice: string | null;
+  commerciallyAvailable: boolean;
+  taxComponents: PriceListTaxComponentSnapshot[];
 }
 
 export type CatalogItem =
@@ -27,8 +39,11 @@ export type CatalogItem =
       code: string;
       description: string;
       reference: string | null;
+      technicalInformation: string | null;
       image: NullableImageReference;
       origins: CatalogOrigin[];
+      offers: CatalogProductOffer[];
+      commerciallyAvailable: boolean;
     };
 
 export interface CatalogEnvelope {

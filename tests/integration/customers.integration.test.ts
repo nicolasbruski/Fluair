@@ -1,5 +1,6 @@
 import pino from 'pino';
 import request from 'supertest';
+import * as XLSX from 'xlsx';
 import { describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/server/app.js';
@@ -30,6 +31,7 @@ const testConfig: AppConfig = {
   LOGIN_WINDOW_MINUTES: 15,
   LOGIN_BLOCK_MINUTES: 15,
   LOG_LEVEL: 'silent',
+  SPREADSHEET_MAX_BYTES: 10 * 1024 * 1024,
 };
 
 function access(
@@ -79,7 +81,397 @@ async function authenticatedAgent(app: ReturnType<typeof createApp>, user: Acces
   return agent;
 }
 
+function customerWorkbook(rows: string[][]): Buffer {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), 'Clientes');
+  return XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
 describe('API de clientes', () => {
+  it('gera prévia conciliada sem escrever no banco ou na auditoria', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const before = structuredClone([...context.repository.customers.entries()]);
+    const file = customerWorkbook([
+      ['Cód', 'Razão Social', 'CPF/CNPJ', 'Cidade/Município', 'UF', 'Classe', 'Segmento'],
+      [
+        sampleCustomer.code,
+        sampleCustomer.legalName,
+        '04.252.011/0001-10',
+        sampleCustomer.city!,
+        sampleCustomer.state!,
+        'INDÚSTRIA',
+        'FROTISTA',
+      ],
+      ['novo-1', 'Versão substituída', '529.982.247-25', 'Curitiba', 'PR', 'REVENDA', 'AUTOPEÇAS'],
+      [
+        'NOVO-1',
+        'Cliente novo',
+        '04.252.011/0001-10',
+        'Porto Alegre',
+        'RS',
+        'INDUSTRIA',
+        'FROTISTA',
+      ],
+    ]);
+
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent('clientes.xlsx'))
+      .send(file)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.data.preview).toMatchObject({
+          fileName: 'clientes.xlsx',
+          fileSize: file.length,
+          valid: true,
+          sourceRowCount: 3,
+          effectiveRowCount: 2,
+          createCount: 1,
+          updateCount: 0,
+          unchangedCount: 1,
+          duplicateCodeCount: 1,
+          duplicateTaxIdCount: 1,
+        });
+        expect(body.data.preview.fileHash).toMatch(/^[a-f0-9]{64}$/);
+        expect(body.data.preview.warnings).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ code: 'DUPLICATE_CODE' }),
+            expect.objectContaining({ code: 'DUPLICATE_TAX_ID' }),
+          ]),
+        );
+        expect(JSON.stringify(body.data.preview.changes)).not.toContain('04252011000110');
+      });
+
+    expect([...context.repository.customers.entries()]).toEqual(before);
+    expect(context.repository.audits).toEqual([]);
+  });
+
+  it('retorna 200 e valid false para erro de conteúdo, mas rejeita upload inválido por HTTP', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const invalid = customerWorkbook([
+      ['Cód', 'Razão Social', 'Classe', 'Segmento'],
+      ['C9', 'Cliente inválido', 'CLASSE NOVA', 'FROTISTA'],
+    ]);
+
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(invalid)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.data.preview.valid).toBe(false);
+        expect(body.data.preview.errors).toContainEqual(
+          expect.objectContaining({ code: 'CLASSIFICATION_UNKNOWN', row: 2 }),
+        );
+      });
+
+    const inactive = customerWorkbook([
+      ['Cód', 'Razão Social', 'Classe', 'Segmento'],
+      ['C10', 'Cliente inativo', 'REVENDA', 'FROTISTA'],
+    ]);
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(inactive)
+      .expect(200)
+      .expect(({ body }) => {
+        expect(body.data.preview.valid).toBe(false);
+        expect(body.data.preview.errors).toContainEqual(
+          expect.objectContaining({ code: 'CLASSIFICATION_INACTIVE' }),
+        );
+      });
+
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.csv')
+      .send(Buffer.from('x'))
+      .expect(400)
+      .expect(({ body }) => expect(body.error.code).toBe('INVALID_SPREADSHEET_EXTENSION'));
+
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(Buffer.alloc(0))
+      .expect(400)
+      .expect(({ body }) => expect(body.error.code).toBe('EMPTY_SPREADSHEET'));
+
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(Buffer.alloc(10 * 1024 * 1024 + 1))
+      .expect(413)
+      .expect(({ body }) => expect(body.error.code).toBe('REQUEST_TOO_LARGE'));
+  });
+
+  it('restringe a prévia a administrador antes de processar o arquivo', async () => {
+    const operator = access(['customer.manage'], ROLE_CODES.calculationOperator);
+    const context = setup(operator);
+    const agent = await authenticatedAgent(context.app, operator);
+    await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(Buffer.from('não deveria ser processado'))
+      .expect(403)
+      .expect(({ body }) => expect(body.error.code).toBe('ROLE_DENIED'));
+  });
+
+  it('confirma atomicamente, preserva campos externos e converge na reimportacao', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const file = customerWorkbook([
+      ['CODIGO', 'RAZAO SOCIAL', 'CPF/CNPJ', 'Cidade', 'UF', 'Classe', 'Segmento'],
+      [sampleCustomer.code, 'Cliente Atualizado', '04.252.011/0001-10', 'Campinas', 'SP', '', ''],
+      [
+        'NOVO-IMPORTADO',
+        'Cliente Importado',
+        '04.252.011/0001-10',
+        'Curitiba',
+        'PR',
+        'INDUSTRIA',
+        'AUTOPECAS',
+      ],
+    ]);
+    const preview = await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent('../clientes.xlsx'))
+      .send(file)
+      .expect(200);
+    const fileHash = preview.body.data.preview.fileHash as string;
+
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', encodeURIComponent('../clientes.xlsx'))
+      .set('X-Expected-File-Hash', fileHash)
+      .set('X-Request-Id', 'customer-import-confirm')
+      .send(file)
+      .expect(201)
+      .expect(({ body }) => {
+        expect(body.data.imported).toMatchObject({
+          fileName: 'clientes.xlsx',
+          fileHash,
+          createdCount: 1,
+          updatedCount: 1,
+          unchangedCount: 0,
+        });
+      });
+
+    expect(context.repository.customers.get(sampleCustomer.id)).toMatchObject({
+      legalName: 'Cliente Atualizado',
+      city: 'Campinas',
+      customerClass: null,
+      customerSegment: null,
+      segment: null,
+      seller: sampleCustomer.seller,
+      representative: sampleCustomer.representative,
+      internalNote: sampleCustomer.internalNote,
+      orderNote: sampleCustomer.orderNote,
+      active: true,
+    });
+    const created = [...context.repository.customers.values()].find(
+      (customer) => customer.code === 'NOVO-IMPORTADO',
+    )!;
+    expect(created).toMatchObject({
+      taxId: sampleCustomer.taxId,
+      active: true,
+      customerClass: customerClasses.implementer,
+      customerSegment: customerSegments.autoParts,
+      segment: 'AUTO-PECAS',
+    });
+    expect(context.repository.audits[0]).toMatchObject({
+      action: 'CUSTOMERS_IMPORTED',
+      entityType: 'customer_import',
+      entityId: fileHash,
+      requestId: 'customer-import-confirm',
+      metadata: {
+        fileName: 'clientes.xlsx',
+        fileHash,
+        sourceRowCount: 2,
+        effectiveRowCount: 2,
+        createdCount: 1,
+        updatedCount: 1,
+        unchangedCount: 0,
+      },
+    });
+    expect(JSON.stringify(context.repository.audits[0])).not.toContain(sampleCustomer.taxId);
+
+    const unchangedUpdatedAt = created.updatedAt.toISOString();
+    const secondPreview = await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(file)
+      .expect(200);
+    expect(secondPreview.body.data.preview).toMatchObject({
+      createCount: 0,
+      updateCount: 0,
+      unchangedCount: 2,
+    });
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', fileHash)
+      .send(file)
+      .expect(201)
+      .expect(({ body }) =>
+        expect(body.data.imported).toMatchObject({
+          createdCount: 0,
+          updatedCount: 0,
+          unchangedCount: 2,
+        }),
+      );
+    expect(
+      [...context.repository.customers.values()]
+        .find((customer) => customer.code === 'NOVO-IMPORTADO')!
+        .updatedAt.toISOString(),
+    ).toBe(unchangedUpdatedAt);
+    expect(context.repository.audits).toHaveLength(2);
+  });
+
+  it('rejeita hash divergente ou conteudo invalido sem escrever', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const valid = customerWorkbook([
+      ['CODIGO', 'RAZAO SOCIAL'],
+      ['NOVO-1', 'Cliente novo'],
+    ]);
+    const before = structuredClone([...context.repository.customers.entries()]);
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', '0'.repeat(64))
+      .send(valid)
+      .expect(409)
+      .expect(({ body }) => expect(body.error.code).toBe('CUSTOMER_IMPORT_PREVIEW_HASH_MISMATCH'));
+
+    const invalid = customerWorkbook([
+      ['CODIGO', 'RAZAO SOCIAL', 'Classe'],
+      ['NOVO-1', 'Cliente novo', 'CLASSE DESCONHECIDA'],
+    ]);
+    const preview = await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(invalid)
+      .expect(200);
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', String(preview.body.data.preview.fileHash))
+      .send(invalid)
+      .expect(422)
+      .expect(({ body }) => expect(body.error.code).toBe('CUSTOMER_IMPORT_INVALID'));
+    expect([...context.repository.customers.entries()]).toEqual(before);
+    expect(context.repository.audits).toEqual([]);
+  });
+
+  it('desfaz clientes e auditoria quando a confirmacao falha no meio', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const file = customerWorkbook([
+      ['CODIGO', 'RAZAO SOCIAL'],
+      ['NOVO-1', 'Cliente novo um'],
+      ['NOVO-2', 'Cliente novo dois'],
+    ]);
+    const preview = await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(file)
+      .expect(200);
+    const before = structuredClone([...context.repository.customers.entries()]);
+    context.repository.failImportAfterRows = 1;
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', String(preview.body.data.preview.fileHash))
+      .send(file)
+      .expect(500);
+    expect([...context.repository.customers.entries()]).toEqual(before);
+    expect(context.repository.audits).toEqual([]);
+  });
+
+  it('traduz conflito concorrente de codigo para 409 sem sucesso parcial', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const file = customerWorkbook([
+      ['CODIGO', 'RAZAO SOCIAL'],
+      ['NOVO-1', 'Cliente novo'],
+    ]);
+    const preview = await agent
+      .post('/api/v1/customers/import/preview')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .send(file)
+      .expect(200);
+    const before = structuredClone([...context.repository.customers.entries()]);
+    context.repository.importCodeConflict = true;
+
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', String(preview.body.data.preview.fileHash))
+      .send(file)
+      .expect(409)
+      .expect(({ body }) => expect(body.error.code).toBe('CUSTOMER_IMPORT_CODE_CONFLICT'));
+
+    expect([...context.repository.customers.entries()]).toEqual(before);
+    expect(context.repository.audits).toEqual([]);
+  });
+
+  it('restringe tambem a confirmacao a administrador', async () => {
+    const operator = access(['customer.manage'], ROLE_CODES.calculationOperator);
+    const context = setup(operator);
+    const agent = await authenticatedAgent(context.app, operator);
+    await agent
+      .post('/api/v1/customers/import/confirm')
+      .set('Origin', testConfig.APP_URL)
+      .set('Content-Type', 'application/octet-stream')
+      .set('X-File-Name', 'clientes.xlsx')
+      .set('X-Expected-File-Hash', '0'.repeat(64))
+      .send(Buffer.from('nao deveria ser processado'))
+      .expect(403);
+  });
+
   it('lista somente classes e segmentos ativos, ordenados por nome', async () => {
     const user = access(['customer.view']);
     const context = setup(user);
@@ -222,7 +614,7 @@ describe('API de clientes', () => {
       .send({
         code: 'c02000',
         legalName: '  Cliente Novo Ltda  ',
-        cnpj: '12.345.678/0001-90',
+        taxId: '04.252.011/0001-10',
         city: '  Curitiba  ',
         state: 'pr',
         segment: 'IMPLEMENTADOR',
@@ -239,7 +631,7 @@ describe('API de clientes', () => {
     expect(created.body.data.customer).toMatchObject({
       code: 'C02000',
       legalName: 'Cliente Novo Ltda',
-      cnpj: '12345678000190',
+      taxId: '04252011000110',
       city: 'Curitiba',
       state: 'PR',
       representative: null,
@@ -255,7 +647,7 @@ describe('API de clientes', () => {
       .send({
         code: 'C02000',
         legalName: 'Cliente Atualizado Ltda',
-        cnpj: '98.765.432/0001-10',
+        taxId: '11.222.333/0001-81',
         city: 'Joinville',
         state: 'sc',
         segment: 'FROTISTA',
@@ -270,7 +662,7 @@ describe('API de clientes', () => {
       .expect(({ body }) => {
         expect(body.data.customer).toMatchObject({
           legalName: 'Cliente Atualizado Ltda',
-          cnpj: '98765432000110',
+          taxId: '11222333000181',
           city: 'Joinville',
           state: 'SC',
           representative: 'Five',
@@ -295,6 +687,90 @@ describe('API de clientes', () => {
     ]);
   });
 
+  it('aceita CPF e CNPJ alfanumérico e normaliza busca com máscara', async () => {
+    const user = access(['customer.view', 'customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+
+    const cpfCustomer = await agent
+      .post('/api/v1/customers')
+      .set('Origin', testConfig.APP_URL)
+      .send({
+        code: 'CPF-1',
+        legalName: 'Cliente Pessoa Física',
+        taxId: '529.982.247-25',
+        city: '',
+        state: '',
+        segment: '',
+        seller: '',
+        representative: '',
+        internalNote: '',
+        orderNote: '',
+      })
+      .expect(201);
+    expect(cpfCustomer.body.data.customer.taxId).toBe('52998224725');
+
+    const alphaCustomer = await agent
+      .post('/api/v1/customers')
+      .set('Origin', testConfig.APP_URL)
+      .send({
+        code: 'ALPHA-1',
+        legalName: 'Cliente CNPJ Alfanumérico',
+        taxId: '00.000.000/e08g-12',
+        city: '',
+        state: '',
+        segment: '',
+        seller: '',
+        representative: '',
+        internalNote: '',
+        orderNote: '',
+      })
+      .expect(201);
+    expect(alphaCustomer.body.data.customer.taxId).toBe('00000000E08G12');
+
+    await agent
+      .get('/api/v1/customers?search=529.982.247-25&status=all')
+      .expect(200)
+      .expect(({ body }) => expect(body.data.customers[0].code).toBe('CPF-1'));
+    await agent
+      .get('/api/v1/customers?search=00.000.000%2Fe08g-12&status=all')
+      .expect(200)
+      .expect(({ body }) => expect(body.data.customers[0].code).toBe('ALPHA-1'));
+  });
+
+  it('mantém o alias cnpj compatível, mas rejeita aliases divergentes', async () => {
+    const user = access(['customer.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const base = {
+      code: 'LEGACY-1',
+      legalName: 'Cliente Legado',
+      city: '',
+      state: '',
+      segment: '',
+      seller: '',
+      representative: '',
+      internalNote: '',
+      orderNote: '',
+    };
+
+    await agent
+      .post('/api/v1/customers')
+      .set('Origin', testConfig.APP_URL)
+      .send({ ...base, cnpj: '04.252.011/0001-10' })
+      .expect(201)
+      .expect(({ body }) => {
+        expect(body.data.customer.taxId).toBe('04252011000110');
+        expect(body.data.customer.cnpj).toBe('04252011000110');
+      });
+
+    await agent
+      .post('/api/v1/customers')
+      .set('Origin', testConfig.APP_URL)
+      .send({ ...base, code: 'CONFLICT-1', taxId: '52998224725', cnpj: '04252011000110' })
+      .expect(400);
+  });
+
   it('pré-cadastra cliente para o pedido usando somente razão social, classe e segmento', async () => {
     const user = access(['customer.view', 'customer.manage']);
     const context = setup(user);
@@ -316,7 +792,7 @@ describe('API de clientes', () => {
       customerClass: customerClasses.implementer,
       customerSegment: customerSegments.fleetOwner,
       active: true,
-      cnpj: null,
+      taxId: null,
       city: null,
       state: null,
     });

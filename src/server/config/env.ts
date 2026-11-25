@@ -13,6 +13,12 @@ const environmentSchema = z
     LOGIN_MAX_ATTEMPTS: z.coerce.number().int().min(2).max(100).default(5),
     LOGIN_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1_440).default(15),
     LOGIN_BLOCK_MINUTES: z.coerce.number().int().min(1).max(1_440).default(15),
+    SPREADSHEET_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024 * 1024)
+      .max(100 * 1024 * 1024)
+      .default(30 * 1024 * 1024),
     ORDER_PRICE_APPROVAL_VALIDITY_DAYS: z.coerce.number().int().min(1).max(365).default(7),
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
@@ -91,6 +97,7 @@ export type AppConfig = Omit<
   | 'EMAIL_ALLOWLIST'
   | 'EMAIL_POLL_INTERVAL_MS'
   | 'ORDER_PRICE_APPROVAL_VALIDITY_DAYS'
+  | 'SPREADSHEET_MAX_BYTES'
 > &
   Partial<
     Pick<
@@ -106,6 +113,7 @@ export type AppConfig = Omit<
       | 'EMAIL_ALLOWLIST'
       | 'EMAIL_POLL_INTERVAL_MS'
       | 'ORDER_PRICE_APPROVAL_VALIDITY_DAYS'
+      | 'SPREADSHEET_MAX_BYTES'
     >
   >;
 
@@ -119,3 +127,7 @@ export function parseEnvironment(source: NodeJS.ProcessEnv): AppConfig {
 }
 
 export const config = parseEnvironment(process.env);
+
+export function spreadsheetMaxBytes(config: Pick<AppConfig, 'SPREADSHEET_MAX_BYTES'>): number {
+  return config.SPREADSHEET_MAX_BYTES ?? 30 * 1024 * 1024;
+}

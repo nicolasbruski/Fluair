@@ -100,17 +100,18 @@ function fakePrisma(initial: FakeRecord[] = []) {
         ) ?? null
       );
     }),
-    findFirst: vi.fn(async ({ where }: FindFirstArgument) =>
-      records
-        .filter(
-          (record) =>
-            record.userId === where.userId &&
-            !where.customerId.notIn.includes(record.customerId),
-        )
-        .sort((left, right) => left.updatedAt.getTime() - right.updatedAt.getTime())[0] ?? null,
+    findFirst: vi.fn(
+      async ({ where }: FindFirstArgument) =>
+        records
+          .filter(
+            (record) =>
+              record.userId === where.userId && !where.customerId.notIn.includes(record.customerId),
+          )
+          .sort((left, right) => left.updatedAt.getTime() - right.updatedAt.getTime())[0] ?? null,
     ),
-    count: vi.fn(async ({ where }: CountArgument) =>
-      records.filter((record) => record.userId === where.userId).length,
+    count: vi.fn(
+      async ({ where }: CountArgument) =>
+        records.filter((record) => record.userId === where.userId).length,
     ),
     upsert: vi.fn(async ({ where, create, update }: UpsertArgument) => {
       const key = where.userId_customerId;
@@ -185,10 +186,7 @@ describe('repositório da fila de pedidos em andamento', () => {
     });
 
     expect(result.restored?.customerId).toBe(customerId(1));
-    expect(result.drafts.map((draft) => draft.customerId)).toEqual([
-      customerId(2),
-      customerId(1),
-    ]);
+    expect(result.drafts.map((draft) => draft.customerId)).toEqual([customerId(2), customerId(1)]);
   });
 
   it('ao salvar o sexto cliente remove o pedido mais antigo da fila', async () => {

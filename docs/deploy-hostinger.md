@@ -40,6 +40,7 @@ DATABASE_URL=mysql://USUARIO:SENHA@127.0.0.1:3306/BANCO
 SESSION_SECRET=SEGREDO_ALEATORIO_COM_PELO_MENOS_32_CARACTERES
 LOG_LEVEL=info
 ORDER_PRICE_APPROVAL_VALIDITY_DAYS=7
+SPREADSHEET_MAX_BYTES=31457280
 ORDER_NOTIFICATION_RECIPIENTS=EMAIL_QUE_RECEBE_OS_PEDIDOS
 EMAIL_DELIVERY_ENABLED=false
 EMAIL_WORKER_ENABLED=false
@@ -106,3 +107,62 @@ reagendadas pela própria fila. Confira o resultado em **Cron Jobs > View Output
 3. crie um registro de teste e confirme que ele persiste após reiniciar a aplicação;
 4. depois de habilitar o Resend, gere um pedido de teste e verifique o cron e o status do envio;
 5. mantenha o deploy automático da `main` desligado até concluir esses testes; depois, habilite-o.
+
+## 5. Publicar a importação de clientes
+
+Esta mudança amplia a coluna física `customers.cnpj` para `VARCHAR(14)`. Não tente reduzi-la para
+`CHAR(14)` depois que CPF ou CNPJ alfanumérico puder ter sido gravado. O deploy aplica somente a
+migration; nenhuma planilha é importada automaticamente.
+
+Checklist controlado:
+
+1. registre a branch e o commit aprovados para publicação;
+2. crie e identifique um backup restaurável do banco antes do deploy;
+3. mantenha `HOSTINGER_DEPLOY=true` e confirme que `HOSTINGER_INITIAL_SETUP` e as variáveis do
+   administrador inicial não foram reintroduzidas;
+4. publique e confirme no log que a migration
+   `20261119190000_customer_cpf_cnpj` foi aplicada uma única vez;
+5. faça smoke test de login, listagem, busca e abertura de cliente, Pedidos, Cálculos e Comissões;
+6. confira que nenhum cliente foi importado pelo build;
+7. em `/clientes`, como administrador, selecione a planilha aprovada e gere somente a prévia;
+8. registre contagens de origem, efetivas, criações, atualizações, inalterados e avisos sem copiar
+   documentos pessoais; interrompa se houver erro ou total incoerente;
+9. confirme manualmente uma única vez e aguarde a resposta. Em timeout, consulte clientes e a
+   auditoria `CUSTOMERS_IMPORTED` antes de tentar novamente;
+10. reconcilie `criados + atualizados + inalterados` com as linhas efetivas e valide amostras de
+    criados, atualizados, campos preservados, busca por CPF/CNPJ e exportação;
+11. monitore logs e consumo sem registrar planilha ou documentos brutos.
+
+Consultas de reconciliação devem usar somente contagens e códigos comerciais autorizados. Uma
+falha antes da confirmação não exige rollback de dados. Uma falha confirmada exige interromper
+novas tentativas, preservar logs e backup e verificar se a transação foi revertida. Reverta apenas
+a aplicação quando o banco estiver íntegro; restaure o backup somente com autorização operacional.
+
+## 6. Publicar a importação completa de listas de preço
+
+Não execute este roteiro enquanto a task 1 e o quality gate da task 10 estiverem bloqueados. O build,
+as migrations, o seed e a inicialização nunca importam planilhas automaticamente.
+
+1. registre branch, commit, janela, responsável e plano de interrupção;
+2. confirme Node 22, MySQL 8, `SPREADSHEET_MAX_BYTES` e limite do proxy/plataforma igual ou maior;
+3. crie backup restaurável e identifique o teste de restauração;
+4. aplique a migration e confirme uma única execução de `20261120120000_price_list_tax_components`;
+5. faça smoke test de login, listas/versões atuais, produtos, cotação, pedido e imagem existente;
+6. para cada fonte aprovada, escolha a definição correta, gere somente a prévia e confira formato,
+   perfil, faixa, público, contagens, tributos, imagens, erros e avisos;
+7. interrompa diante de duplicidade, total incoerente, política diferente de
+   `COMMERCIAL_CATALOG_V1_APPROVED_2026_11_21` ou divergência das referências fiscais; não corrija
+   preço/imposto por SQL;
+8. confirme uma vez. Em timeout, consulte versão e auditoria antes de repetir;
+9. reconcilie hash, códigos únicos, indisponíveis, componentes fiscais, imagens, produto atual,
+   versão ativa e auditoria sem copiar preços para logs públicos;
+10. valide catálogo, faixa/quantidade, cotação, aprovação, pedido e e-mail com as amostras
+    formalmente aprovadas; monitore erros, memória e latência.
+
+Nesta publicação, importe somente as cópias corrigidas de `repo_ate49_pcs.ods`,
+`repo_mais50_pcs.ods` e `repo_mais100.ods`. Não importe Frotistas ou Implementador até que novas
+fontes com faixas comerciais válidas sejam aprovadas.
+
+Se a migration falhar, não importe. Se houver regressão sem corrupção, desabilite novas
+confirmações e reverta a aplicação mantendo o schema aditivo. Se houver dado incorreto ou corrupção,
+interrompa, preserve evidências e avalie restauração somente com autorização operacional.

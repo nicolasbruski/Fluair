@@ -113,13 +113,18 @@ const defaultDependencies: OrderPriceApprovalRepositoryDependencies = {
 
 type ApprovalRow = Prisma.OrderPriceApprovalRequestGetPayload<{
   include: {
-    items: true;
+    items: { include: { taxComponents: true } };
     consumedOrder: { select: { id: true; number: true } };
   };
 }>;
 
 const detailInclude = {
-  items: { orderBy: { lineNumber: 'asc' as const } },
+  items: {
+    orderBy: { lineNumber: 'asc' as const },
+    include: {
+      taxComponents: { orderBy: [{ displayOrder: 'asc' as const }, { code: 'asc' as const }] },
+    },
+  },
   consumedOrder: { select: { id: true, number: true } },
 };
 
@@ -191,6 +196,25 @@ function itemFromRow(item: ApprovalRow['items'][number]): OrderPriceApprovalItem
             totalUnitAmount: item.totalTaxUnitAmount.toFixed(4),
           }
         : null,
+    ...((item.taxComponents?.length ?? 0) > 0
+      ? {
+          taxComponents: item.taxComponents.map((component) => ({
+            code: component.code as NonNullable<
+              OrderPriceApprovalItemSnapshot['taxComponents']
+            >[number]['code'],
+            calculationMode: component.calculationMode as NonNullable<
+              OrderPriceApprovalItemSnapshot['taxComponents']
+            >[number]['calculationMode'],
+            selected: component.selected,
+            rate: component.rate?.toFixed(8) ?? null,
+            sourceUnitAmount: component.sourceUnitAmount?.toFixed(8) ?? null,
+            taxBase: component.taxBase?.toFixed(8) ?? null,
+            unitAmount: component.unitAmount.toFixed(8),
+            includedInPrice: component.includedInPrice,
+            displayOrder: component.displayOrder,
+          })),
+        }
+      : {}),
     minimumSubtotal: item.minimumSubtotal.toFixed(4),
     negotiatedSubtotal: item.negotiatedSubtotal.toFixed(4),
     exceptionUnitAmount: item.exceptionUnitAmount.toFixed(4),
@@ -340,6 +364,9 @@ export class PrismaOrderPriceApprovalsRepository implements OrderPriceApprovalsR
 
     const now = this.dependencies.clock.now();
     const id = this.dependencies.idGenerator();
+    const itemIds = new Map(
+      input.items.map((item) => [item.lineNumber, this.dependencies.idGenerator()] as const),
+    );
     try {
       await this.prisma.$transaction(async (transaction) => {
         if (input.supersedesRequestId) {
@@ -402,7 +429,7 @@ export class PrismaOrderPriceApprovalsRepository implements OrderPriceApprovalsR
             items: {
               createMany: {
                 data: input.items.map((item) => ({
-                  id: this.dependencies.idGenerator(),
+                  id: itemIds.get(item.lineNumber)!,
                   lineNumber: item.lineNumber,
                   kind: item.kind,
                   requiresApproval: item.requiresApproval,
@@ -466,6 +493,28 @@ export class PrismaOrderPriceApprovalsRepository implements OrderPriceApprovalsR
             },
           },
         });
+
+        const taxComponents = input.items.flatMap((item) =>
+          (item.taxComponents ?? item.taxes?.components ?? []).map((component) => ({
+            id: this.dependencies.idGenerator(),
+            orderApprovalItemId: itemIds.get(item.lineNumber)!,
+            code: component.code,
+            calculationMode: component.calculationMode,
+            selected: component.selected,
+            rate: component.rate === null ? null : decimal(component.rate, 'tax.rate'),
+            sourceUnitAmount:
+              component.sourceUnitAmount === null
+                ? null
+                : decimal(component.sourceUnitAmount, 'tax.sourceUnitAmount'),
+            taxBase: component.taxBase === null ? null : decimal(component.taxBase, 'tax.taxBase'),
+            unitAmount: decimal(component.unitAmount, 'tax.unitAmount'),
+            includedInPrice: component.includedInPrice,
+            displayOrder: component.displayOrder,
+          })),
+        );
+        if (taxComponents.length) {
+          await transaction.orderApprovalItemTaxComponent.createMany({ data: taxComponents });
+        }
 
         await transaction.auditLog.create({
           data: {

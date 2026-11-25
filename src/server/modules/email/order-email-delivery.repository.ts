@@ -90,7 +90,18 @@ export class PrismaOrderEmailDeliveryRepository implements OrderEmailDeliveryRep
       if (reserved.count !== 1) return null;
       const delivery = await transaction.orderEmailDelivery.findUniqueOrThrow({
         where: { id: candidate.id },
-        include: { order: { include: { items: { orderBy: { lineNumber: 'asc' } } } } },
+        include: {
+          order: {
+            include: {
+              items: {
+                orderBy: { lineNumber: 'asc' },
+                include: {
+                  taxComponents: { orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }] },
+                },
+              },
+            },
+          },
+        },
       });
       return {
         id: delivery.id,
@@ -156,6 +167,21 @@ export class PrismaOrderEmailDeliveryRepository implements OrderEmailDeliveryRep
                     totalUnitAmount: item.totalTaxUnitAmount?.toFixed(4) ?? '0.0000',
                   }
                 : null,
+            taxComponents: (item.taxComponents ?? []).map((component) => ({
+              code: component.code as 'PIS' | 'COFINS' | 'PIS_COFINS' | 'ICMS' | 'IPI',
+              calculationMode: component.calculationMode as
+                | 'RATE_ON_UNIT_PRICE'
+                | 'FIXED_SOURCE_UNIT_AMOUNT'
+                | 'RATE_ON_SOURCE_TAX_BASE'
+                | 'INCLUDED_IN_PRICE',
+              selected: component.selected,
+              rate: component.rate?.toFixed(8) ?? null,
+              sourceUnitAmount: component.sourceUnitAmount?.toFixed(8) ?? null,
+              taxBase: component.taxBase?.toFixed(8) ?? null,
+              unitAmount: component.unitAmount.toFixed(8),
+              includedInPrice: component.includedInPrice,
+              displayOrder: component.displayOrder,
+            })),
             subtotal: item.subtotal.toFixed(4),
           })),
         },

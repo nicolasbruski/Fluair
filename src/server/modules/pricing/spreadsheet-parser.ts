@@ -1,6 +1,17 @@
-import * as XLSX from 'xlsx';
-
-import type { PriceListTypeCode, SpreadsheetDiagnostic } from '../../../shared/pricing.js';
+import type {
+  PriceListImportProfile,
+  PriceListTypeCode,
+  SpreadsheetDiagnostic,
+  SpreadsheetFormatCode,
+} from '../../../shared/pricing.js';
+import type { TaxComponentCode, TaxCalculationMode } from '../../../shared/tax-components.js';
+import {
+  readSpreadsheetWorkbook,
+  WorkbookReadError,
+  type SpreadsheetWorkbook,
+  type WorkbookImageReference,
+  type WorkbookSheet,
+} from './spreadsheet-workbook.js';
 
 export type SpreadsheetRow = unknown[];
 
@@ -49,6 +60,22 @@ export interface StandaloneProductListItemInput {
   icmsRate: number;
   sourceRow: number;
   rawData: Array<string | number | boolean | null>;
+  technicalInformation?: string | null;
+  commerciallyAvailable?: boolean;
+  sourceImageReferences?: WorkbookImageReference[];
+  taxComponents?: ParsedTaxComponent[];
+}
+
+export interface ParsedTaxComponent {
+  code: TaxComponentCode;
+  calculationMode: TaxCalculationMode;
+  rate: number | null;
+  sourceUnitAmount: number | null;
+  sourceTaxBase: number | null;
+  includedInPrice: boolean;
+  sourceLabel: string | null;
+  sourceColumn: number | null;
+  displayOrder: number;
 }
 
 export type PriceListItemInput = KitComponentListItemInput | StandaloneProductListItemInput;
@@ -57,17 +84,37 @@ export interface ParsedPriceListWorkbook<TItem extends PriceListItemInput = Pric
   type: PriceListTypeCode;
   items: TItem[];
   warnings: SpreadsheetDiagnostic[];
+  profile?: PriceListImportProfile;
+  sheetName?: string;
+  format?: SpreadsheetFormatCode;
+  diagnosticsTruncated?: boolean;
+  diagnosticTotal?: number;
+  imageReferences?: WorkbookImageReference[];
+  sourceRowCount?: number;
+  effectiveRowCount?: number;
+  skippedRowCount?: number;
+  recognizedColumns?: string[];
+  ignoredColumns?: string[];
 }
 
 export class SpreadsheetError extends Error {
+  public readonly diagnosticsTruncated: boolean;
+  public readonly diagnosticTotal: number;
+
   constructor(
     public readonly code: string,
     message: string,
-    public readonly diagnostics: SpreadsheetDiagnostic[] = [{ severity: 'ERROR', code, message }],
+    diagnostics: SpreadsheetDiagnostic[] = [{ severity: 'ERROR', code, message }],
+    public readonly analysis?: Partial<ParsedPriceListWorkbook>,
   ) {
     super(message);
     this.name = 'SpreadsheetError';
+    this.diagnosticTotal = diagnostics.length;
+    this.diagnosticsTruncated = diagnostics.length > 100;
+    this.diagnostics = diagnostics.slice(0, 100);
   }
+
+  public readonly diagnostics: SpreadsheetDiagnostic[];
 }
 
 function cellText(value: unknown): string {
@@ -107,26 +154,38 @@ export function numericValue(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function rows(buffer: Buffer, raw = true): SpreadsheetRow[] {
-  try {
-    const workbook = XLSX.read(buffer, { type: 'buffer', raw: true });
-    const sheetName = workbook.SheetNames[0];
-    if (!sheetName) throw new SpreadsheetError('EMPTY_WORKBOOK', 'O arquivo não possui planilhas.');
-    const sheet = workbook.Sheets[sheetName];
-    if (!sheet) throw new SpreadsheetError('EMPTY_WORKBOOK', 'A primeira planilha está vazia.');
-    return XLSX.utils.sheet_to_json<SpreadsheetRow>(sheet, {
-      header: 1,
-      defval: '',
-      raw,
-      blankrows: true,
-    });
-  } catch (error) {
-    if (error instanceof SpreadsheetError) throw error;
-    throw new SpreadsheetError(
-      'INVALID_SPREADSHEET',
-      'Não foi possível ler o arquivo Excel. Verifique se ele não está corrompido ou protegido.',
-    );
+function workbookError(error: unknown): never {
+  if (error instanceof SpreadsheetError) throw error;
+  if (error instanceof WorkbookReadError) {
+    throw new SpreadsheetError(error.code, error.message, error.diagnostics);
   }
+  throw new SpreadsheetError(
+    'INVALID_SPREADSHEET',
+    'Não foi possível ler a planilha. Verifique se ela não está corrompida ou protegida.',
+  );
+}
+
+function sheetRows(sheet: WorkbookSheet, raw = true): SpreadsheetRow[] {
+  return sheet.rows.map((row) =>
+    row.map((cell) => (raw ? (cell?.rawValue ?? '') : (cell?.displayText ?? ''))),
+  );
+}
+
+function readWorkbook(buffer: Buffer): SpreadsheetWorkbook {
+  try {
+    return readSpreadsheetWorkbook(buffer);
+  } catch (error) {
+    workbookError(error);
+  }
+}
+
+function rows(buffer: Buffer, raw = true): SpreadsheetRow[] {
+  const workbook = readWorkbook(buffer);
+  const sheet = workbook.sheets[0];
+  if (!sheet || sheet.rowCount === 0) {
+    throw new SpreadsheetError('EMPTY_WORKBOOK', 'A primeira planilha está vazia.');
+  }
+  return sheetRows(sheet, raw);
 }
 
 function safeRawRow(row: SpreadsheetRow): Array<string | number | boolean | null> {
@@ -420,6 +479,7 @@ function validateCode(
   column: number,
   codes: Set<string>,
   errors: SpreadsheetDiagnostic[],
+  skipInvalidRows: boolean,
 ): string | null {
   const code = cleanedCode(value);
   if (!code || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$/.test(code)) {
@@ -444,9 +504,11 @@ function validateCode(
         'productCode',
       ),
     );
-    return null;
+    // Preserve the row for preview totals. The error still prevents confirmation
+    // and the database uniqueness constraint remains a final guard.
+    return skipInvalidRows ? null : code;
   }
-  codes.add(code);
+  if (!skipInvalidRows) codes.add(code);
   return code;
 }
 
@@ -497,21 +559,52 @@ function validateRate(
   return rate;
 }
 
-function throwIfInvalid(errors: SpreadsheetDiagnostic[]): void {
+function throwIfInvalid(
+  errors: SpreadsheetDiagnostic[],
+  analysis?: Partial<ParsedPriceListWorkbook>,
+): void {
   if (errors.length === 0) return;
   const first = errors[0]!;
   throw new SpreadsheetError(
     first.code,
     `${errors.length} erro(s) bloqueiam a importação. ${first.message}`,
     errors,
+    analysis,
   );
+}
+
+function finishRowValidation(
+  errors: SpreadsheetDiagnostic[],
+  warnings: SpreadsheetDiagnostic[],
+  items: PriceListItemInput[],
+  sourceRowCount: number,
+  skipInvalidRows: boolean,
+): number {
+  if (!skipInvalidRows || items.length === 0) {
+    throwIfInvalid(errors, {
+      items,
+      warnings,
+      sourceRowCount,
+      effectiveRowCount: items.length,
+    });
+  }
+  const skippedRows = new Set(
+    warnings.filter(({ code }) => code === 'PRODUCT_ROW_WITHOUT_CODE').map(({ row }) => row),
+  );
+  for (const error of errors) {
+    skippedRows.add(error.row);
+    warnings.push({ ...error, severity: 'WARNING', message: `Linha ignorada. ${error.message}` });
+  }
+  return skippedRows.size;
 }
 
 export function parseKitComponentWorkbook(
   buffer: Buffer,
+  selectedSheet?: WorkbookSheet,
+  skipInvalidRows = false,
 ): ParsedPriceListWorkbook<KitComponentListItemInput> {
-  const source = rows(buffer);
-  const formattedSource = rows(buffer, false);
+  const source = selectedSheet ? sheetRows(selectedSheet) : rows(buffer);
+  const formattedSource = selectedSheet ? sheetRows(selectedSheet, false) : rows(buffer, false);
   const columns = findKitHeader(source);
   if (!columns) {
     throw new SpreadsheetError(
@@ -531,7 +624,7 @@ export function parseKitComponentWorkbook(
     const formattedRow = formattedSource[index] ?? row;
     if (rowIsEmpty(row)) continue;
     const sourceRow = index + 1;
-    const code = validateCode(row[columns.code], sourceRow, columns.code, codes, errors);
+    const code = validateCode(row[columns.code], sourceRow, columns.code, codes, errors, skipInvalidRows);
     const minimumPrice = validatePrice(
       row[columns.minimumPrice],
       sourceRow,
@@ -564,7 +657,8 @@ export function parseKitComponentWorkbook(
             field,
           ),
         );
-      } else {
+        if (skipInvalidRows) return null;
+      } else if (!skipInvalidRows) {
         expectedRates[field] = parsed;
       }
       return parsed;
@@ -583,6 +677,8 @@ export function parseKitComponentWorkbook(
       icmsRate === null
     )
       continue;
+    codes.add(code);
+    Object.assign(expectedRates, { pisRate, cofinsRate, ipiRate, icmsRate });
     if (minimumPrice > normalPrice) {
       warnings.push({
         severity: 'WARNING',
@@ -607,23 +703,32 @@ export function parseKitComponentWorkbook(
       rawData: safeRawRow(row),
     });
   }
-  throwIfInvalid(errors);
+  const skippedRowCount = finishRowValidation(errors, warnings, items, source.length, skipInvalidRows);
   if (items.length === 0) {
     throw new SpreadsheetError(
       'PRICE_LIST_ITEMS_NOT_FOUND',
       'Nenhum item válido foi encontrado na lista de componentes.',
     );
   }
-  return { type: 'KIT_COMPONENT', items, warnings };
+  return {
+    type: 'KIT_COMPONENT',
+    items,
+    warnings,
+    ...(skipInvalidRows ? { skippedRowCount } : {}),
+    sourceRowCount: source.length,
+    effectiveRowCount: items.length,
+  };
 }
 
 export function parseStandaloneProductWorkbook(
   buffer: Buffer,
+  selectedSheet?: WorkbookSheet,
+  skipInvalidRows = false,
 ): ParsedPriceListWorkbook<StandaloneProductListItemInput> {
-  const source = rows(buffer);
+  const source = selectedSheet ? sheetRows(selectedSheet) : rows(buffer);
   // O Excel armazena 3,25% como 0,0325. As células formatadas preservam a
   // escala percentual, enquanto `source` continua alimentando o rawData.
-  const formattedSource = rows(buffer, false);
+  const formattedSource = selectedSheet ? sheetRows(selectedSheet, false) : rows(buffer, false);
   const columns = findStandaloneHeader(source);
   if (!columns) {
     throw new SpreadsheetError(
@@ -633,6 +738,7 @@ export function parseStandaloneProductWorkbook(
   }
 
   const items: StandaloneProductListItemInput[] = [];
+  const warnings: SpreadsheetDiagnostic[] = [];
   const errors: SpreadsheetDiagnostic[] = [];
   const codes = new Set<string>();
   for (let index = columns.headerRow + 1; index < source.length; index += 1) {
@@ -640,7 +746,7 @@ export function parseStandaloneProductWorkbook(
     const formattedRow = formattedSource[index] ?? [];
     if (rowIsEmpty(row)) continue;
     const sourceRow = index + 1;
-    const code = validateCode(row[columns.code], sourceRow, columns.code, codes, errors);
+    const code = validateCode(row[columns.code], sourceRow, columns.code, codes, errors, skipInvalidRows);
     const unitPrice = validatePrice(
       row[columns.unitPrice],
       sourceRow,
@@ -694,6 +800,7 @@ export function parseStandaloneProductWorkbook(
       icmsRate === null
     )
       continue;
+    codes.add(code);
     items.push({
       code,
       description: cleanedText(row[columns.description], 255),
@@ -708,33 +815,462 @@ export function parseStandaloneProductWorkbook(
       rawData: safeRawRow(row),
     });
   }
-  throwIfInvalid(errors);
+  const skippedRowCount = finishRowValidation(errors, warnings, items, source.length, skipInvalidRows);
   if (items.length === 0) {
     throw new SpreadsheetError(
       'PRICE_LIST_ITEMS_NOT_FOUND',
       'Nenhum item válido foi encontrado na lista de produtos avulsos.',
     );
   }
-  return { type: 'STANDALONE_PRODUCT', items, warnings: [] };
+  return {
+    type: 'STANDALONE_PRODUCT',
+    items,
+    warnings,
+    ...(skipInvalidRows ? { skippedRowCount } : {}),
+    sourceRowCount: source.length,
+    effectiveRowCount: items.length,
+  };
+}
+
+interface CommercialHeaderColumns extends HeaderColumns {
+  image: number | null;
+  reference: number;
+  technicalInformation: number;
+  ipiAmount: number;
+  icmsAmount: number;
+  pisCofinsAmount: number;
+  unitPrice: number;
+  ipiRate: number | null;
+  icmsRate: number | null;
+  pisCofinsRate: number | null;
+}
+
+function rateAboveHeader(
+  source: SpreadsheetRow[],
+  formatted: SpreadsheetRow[],
+  headerRow: number,
+  label: (value: unknown) => boolean,
+): number | null {
+  for (let rowIndex = 0; rowIndex < headerRow; rowIndex += 1) {
+    const row = source[rowIndex] ?? [];
+    const column = row.findIndex(label);
+    if (column < 0) continue;
+    for (let candidate = headerRow - 1; candidate > rowIndex; candidate -= 1) {
+      const value = strictNumericValue((formatted[candidate] ?? [])[column]);
+      if (value !== null && value >= 0 && value <= 100) return value;
+    }
+  }
+  return null;
+}
+
+function findCommercialHeader(
+  source: SpreadsheetRow[],
+  formatted: SpreadsheetRow[],
+): CommercialHeaderColumns | null {
+  for (let headerRow = 0; headerRow < source.length; headerRow += 1) {
+    const row = source[headerRow] ?? [];
+    for (let code = 0; code < row.length; code += 1) {
+      if (!isCodeHeader(row[code])) continue;
+      if (
+        !isDescriptionHeader(row[code + 1]) ||
+        !['referencia', 'ref'].includes(compact(row[code + 2])) ||
+        !compact(row[code + 3]).startsWith('informacoestecn')
+      ) {
+        continue;
+      }
+      const hasPriceLabel = source
+        .slice(0, headerRow)
+        .some((candidate) => candidate.some((value) => compact(value) === 'precounitario'));
+      if (!hasPriceLabel) continue;
+      const ipiRate = rateAboveHeader(
+        source,
+        formatted,
+        headerRow,
+        (value) => compact(value) === 'ipi',
+      );
+      const icmsRate = rateAboveHeader(
+        source,
+        formatted,
+        headerRow,
+        (value) => compact(value) === 'icms',
+      );
+      const pisCofinsRate = rateAboveHeader(
+        source,
+        formatted,
+        headerRow,
+        (value) => compact(value).replace('/', '') === 'piscofins',
+      );
+      return {
+        headerRow,
+        image: code > 0 && compact(row[code - 1]) === 'imagem' ? code - 1 : null,
+        code,
+        description: code + 1,
+        reference: code + 2,
+        technicalInformation: code + 3,
+        ipiAmount: code + 4,
+        icmsAmount: code + 5,
+        pisCofinsAmount: code + 6,
+        unitPrice: code + 7,
+        ipiRate,
+        icmsRate,
+        pisCofinsRate,
+      };
+    }
+  }
+  return null;
+}
+
+function warningDiagnostic(
+  code: string,
+  message: string,
+  sheet: string,
+  row?: number,
+  column?: number,
+  field?: string,
+): SpreadsheetDiagnostic {
+  return {
+    severity: 'WARNING',
+    code,
+    message,
+    sheet,
+    ...(row === undefined ? {} : { row }),
+    ...(column === undefined ? {} : { column }),
+    ...(field === undefined ? {} : { field }),
+  };
+}
+
+export function parseCommercialCatalogWorkbook(
+  buffer: Buffer,
+  selectedSheet?: WorkbookSheet,
+  selectedWorkbook?: SpreadsheetWorkbook,
+  skipInvalidRows = false,
+): ParsedPriceListWorkbook<StandaloneProductListItemInput> {
+  const workbook = selectedWorkbook ?? readWorkbook(buffer);
+  const sheet = selectedSheet ?? workbook.sheets[0];
+  if (!sheet) throw new SpreadsheetError('EMPTY_WORKBOOK', 'O arquivo não possui planilhas.');
+  const source = sheetRows(sheet);
+  const formatted = sheetRows(sheet, false);
+  const columns = findCommercialHeader(source, formatted);
+  if (!columns) {
+    throw new SpreadsheetError(
+      'REQUIRED_HEADER_NOT_FOUND',
+      'O catálogo comercial não possui todos os cabeçalhos e alíquotas obrigatórios.',
+    );
+  }
+  if (columns.ipiRate === null || columns.icmsRate === null || columns.pisCofinsRate === null) {
+    throw new SpreadsheetError(
+      'TAX_RATE_MISSING',
+      'O catálogo comercial não possui todas as alíquotas globais obrigatórias.',
+      [
+        {
+          severity: 'ERROR',
+          code: 'TAX_RATE_MISSING',
+          message: 'Informe as alíquotas globais de IPI, ICMS e PIS/COFINS.',
+          sheet: sheet.name,
+        },
+      ],
+    );
+  }
+  const ipiRate = columns.ipiRate;
+  const icmsRate = columns.icmsRate;
+  const pisCofinsRate = columns.pisCofinsRate;
+
+  const items: StandaloneProductListItemInput[] = [];
+  const errors: SpreadsheetDiagnostic[] = [];
+  const warnings: SpreadsheetDiagnostic[] = [];
+  const codes = new Set<string>();
+  let unknownColumnWarning = false;
+  for (let index = columns.headerRow + 1; index < source.length; index += 1) {
+    const row = source[index] ?? [];
+    if (rowIsEmpty(row)) continue;
+    const sourceRow = index + 1;
+    const rawCode = cleanedCode(row[columns.code]);
+    if (!rawCode) {
+      const looksLikeProduct = [
+        columns.description,
+        columns.reference,
+        columns.technicalInformation,
+      ].some((column) => cleanedText(row[column], 2).length > 0);
+      if (looksLikeProduct) {
+        warnings.push(
+          warningDiagnostic(
+            'PRODUCT_ROW_WITHOUT_CODE',
+            'Uma linha com conteúdo de produto foi ignorada porque não possui código.',
+            sheet.name,
+            sourceRow,
+            columns.code + 1,
+            'productCode',
+          ),
+        );
+      }
+      continue;
+    }
+    const code = validateCode(row[columns.code], sourceRow, columns.code, codes, errors, skipInvalidRows);
+    const unitPrice = validatePrice(
+      row[columns.unitPrice],
+      sourceRow,
+      columns.unitPrice,
+      'unitPrice',
+      errors,
+    );
+    const taxAmount = (column: number, field: string): number | null => {
+      const amount = validatePrice(row[column], sourceRow, column, field, errors);
+      if (amount === null && errors.at(-1)?.code === 'INVALID_PRICE') {
+        errors[errors.length - 1] = {
+          ...errors[errors.length - 1]!,
+          code: 'INVALID_TAX_AMOUNT',
+          message: 'Informe um valor monetário de tributo válido.',
+          sheet: sheet.name,
+        };
+      }
+      return amount;
+    };
+    const ipiAmount = taxAmount(columns.ipiAmount, 'taxComponents.IPI.sourceUnitAmount');
+    const icmsAmount = taxAmount(columns.icmsAmount, 'taxComponents.ICMS.sourceUnitAmount');
+    const pisCofinsAmount = taxAmount(
+      columns.pisCofinsAmount,
+      'taxComponents.PIS_COFINS.sourceUnitAmount',
+    );
+    for (const diagnostic of errors) {
+      if (diagnostic.row === sourceRow && !diagnostic.sheet) diagnostic.sheet = sheet.name;
+    }
+    if (
+      code === null ||
+      unitPrice === null ||
+      ipiAmount === null ||
+      icmsAmount === null ||
+      pisCofinsAmount === null
+    ) {
+      continue;
+    }
+    const description = cleanedText(row[columns.description], 255);
+    const reference = cleanedText(row[columns.reference], 120);
+    if (skipInvalidRows && (!description || !reference)) {
+      const field = description ? 'reference' : 'description';
+      errors.push(
+        errorDiagnostic(
+          description ? 'REQUIRED_PRODUCT_REFERENCE' : 'REQUIRED_PRODUCT_DESCRIPTION',
+          description ? 'Informe a referência do produto.' : 'Informe a descrição do produto.',
+          sourceRow,
+          columns[field],
+          field,
+        ),
+      );
+      continue;
+    }
+    codes.add(code);
+    const technicalInformation = cleanedText(row[columns.technicalInformation], 5_000) || null;
+    if (!technicalInformation) {
+      warnings.push(
+        warningDiagnostic(
+          'TECHNICAL_INFORMATION_MISSING',
+          `O produto ${code} não possui informações técnicas.`,
+          sheet.name,
+          sourceRow,
+          columns.technicalInformation + 1,
+          'technicalInformation',
+        ),
+      );
+    }
+    if (unitPrice === 0) {
+      warnings.push(
+        warningDiagnostic(
+          'ZERO_PRICE_ITEM',
+          `O produto ${code} possui preço zero e ficará indisponível para venda.`,
+          sheet.name,
+          sourceRow,
+          columns.unitPrice + 1,
+          'unitPrice',
+        ),
+      );
+    }
+    const firstRecognized = columns.image ?? columns.code;
+    if (!unknownColumnWarning) {
+      const unknown = row.findIndex(
+        (value, column) =>
+          (column < firstRecognized || column > columns.unitPrice) && cellText(value).trim() !== '',
+      );
+      if (unknown >= 0) {
+        unknownColumnWarning = true;
+        warnings.push(
+          warningDiagnostic(
+            'UNKNOWN_COLUMN_IGNORED',
+            'Colunas auxiliares fora do bloco reconhecido foram ignoradas.',
+            sheet.name,
+            sourceRow,
+            unknown + 1,
+          ),
+        );
+      }
+    }
+    const component = (
+      taxCode: TaxComponentCode,
+      rate: number,
+      amount: number,
+      column: number,
+      displayOrder: number,
+    ): ParsedTaxComponent => ({
+      code: taxCode,
+      calculationMode: 'FIXED_SOURCE_UNIT_AMOUNT',
+      rate,
+      sourceUnitAmount: amount,
+      sourceTaxBase: null,
+      includedInPrice: false,
+      sourceLabel: taxCode === 'PIS_COFINS' ? 'PIS/COFINS' : taxCode,
+      sourceColumn: column + 1,
+      displayOrder,
+    });
+    items.push({
+      code,
+      description,
+      reference,
+      technicalInformation,
+      unitPrice,
+      commerciallyAvailable: unitPrice !== 0,
+      // O valor combinado é preservado como PIS_COFINS; não se inventa uma divisão PIS/COFINS.
+      pisRate: 0,
+      cofinsRate: 0,
+      ipiRate,
+      ipiIncluded: false,
+      icmsRate,
+      taxComponents: [
+        component('IPI', ipiRate, ipiAmount, columns.ipiAmount, 1),
+        component('ICMS', icmsRate, icmsAmount, columns.icmsAmount, 2),
+        component('PIS_COFINS', pisCofinsRate, pisCofinsAmount, columns.pisCofinsAmount, 3),
+      ],
+      sourceImageReferences: [],
+      sourceRow,
+      rawData: safeRawRow(row),
+    });
+  }
+  const skippedRowCount = finishRowValidation(errors, warnings, items, source.length, skipInvalidRows);
+  if (items.length === 0) {
+    throw new SpreadsheetError(
+      'PRICE_LIST_ITEMS_NOT_FOUND',
+      'Nenhum item válido foi encontrado no catálogo comercial.',
+    );
+  }
+  const diagnosticTotal = warnings.length;
+  return {
+    type: 'STANDALONE_PRODUCT',
+    profile: 'COMMERCIAL_CATALOG_V1',
+    sheetName: sheet.name,
+    format: workbook.format,
+    items,
+    warnings: skipInvalidRows ? warnings : warnings.slice(0, 100),
+    diagnosticsTruncated: diagnosticTotal > 100,
+    diagnosticTotal,
+    imageReferences: workbook.imageReferences,
+    sourceRowCount: source.length,
+    effectiveRowCount: items.length,
+    ...(skipInvalidRows ? { skippedRowCount } : {}),
+  };
+}
+
+interface ProfileCandidate {
+  profile: PriceListImportProfile;
+  sheet: WorkbookSheet;
+}
+
+function profileCandidates(
+  workbook: SpreadsheetWorkbook,
+  type: PriceListTypeCode,
+): ProfileCandidate[] {
+  const candidates: ProfileCandidate[] = [];
+  for (const sheet of workbook.sheets) {
+    if (sheet.rowCount === 0) continue;
+    const raw = sheetRows(sheet);
+    const formatted = sheetRows(sheet, false);
+    if (type === 'KIT_COMPONENT' && findKitHeader(raw)) {
+      candidates.push({ profile: 'FLAT_KIT_COMPONENT_V1', sheet });
+    }
+    if (type === 'STANDALONE_PRODUCT') {
+      if (findStandaloneHeader(raw)) candidates.push({ profile: 'FLAT_STANDALONE_V1', sheet });
+      if (findCommercialHeader(raw, formatted)) {
+        candidates.push({ profile: 'COMMERCIAL_CATALOG_V1', sheet });
+      }
+    }
+  }
+  return candidates;
+}
+
+interface PriceListParseOptions {
+  skipInvalidRows?: boolean;
 }
 
 export function parsePriceListWorkbook(
   type: 'KIT_COMPONENT',
   buffer: Buffer,
+  options?: PriceListParseOptions,
 ): ParsedPriceListWorkbook<KitComponentListItemInput>;
 export function parsePriceListWorkbook(
   type: 'STANDALONE_PRODUCT',
   buffer: Buffer,
+  options?: PriceListParseOptions,
 ): ParsedPriceListWorkbook<StandaloneProductListItemInput>;
 export function parsePriceListWorkbook(
   type: PriceListTypeCode,
   buffer: Buffer,
+  options?: PriceListParseOptions,
 ): ParsedPriceListWorkbook;
 export function parsePriceListWorkbook(
   type: PriceListTypeCode,
   buffer: Buffer,
+  { skipInvalidRows = false }: PriceListParseOptions = {},
 ): ParsedPriceListWorkbook {
-  return type === 'KIT_COMPONENT'
-    ? parseKitComponentWorkbook(buffer)
-    : parseStandaloneProductWorkbook(buffer);
+  const workbook = readWorkbook(buffer);
+  const candidates = profileCandidates(workbook, type);
+  if (candidates.length === 0) {
+    throw new SpreadsheetError(
+      'IMPORT_PROFILE_NOT_FOUND',
+      'Nenhum perfil de importação conhecido corresponde ao conteúdo da planilha.',
+    );
+  }
+  if (candidates.length > 1) {
+    throw new SpreadsheetError(
+      'IMPORT_PROFILE_AMBIGUOUS',
+      'Mais de uma aba ou perfil de importação corresponde ao conteúdo da planilha.',
+      candidates.map(({ profile, sheet }) => ({
+        severity: 'ERROR',
+        code: 'IMPORT_PROFILE_AMBIGUOUS',
+        message: `A aba ${sheet.name} corresponde ao perfil ${profile}.`,
+        sheet: sheet.name,
+      })),
+    );
+  }
+  const candidate = candidates[0]!;
+  let parsed: ParsedPriceListWorkbook;
+  try {
+    parsed =
+      candidate.profile === 'FLAT_KIT_COMPONENT_V1'
+        ? parseKitComponentWorkbook(buffer, candidate.sheet, skipInvalidRows)
+        : candidate.profile === 'FLAT_STANDALONE_V1'
+          ? parseStandaloneProductWorkbook(buffer, candidate.sheet, skipInvalidRows)
+          : parseCommercialCatalogWorkbook(buffer, candidate.sheet, workbook, skipInvalidRows);
+  } catch (error) {
+    if (!(error instanceof SpreadsheetError)) throw error;
+    for (const diagnostic of error.diagnostics) {
+      if (!diagnostic.sheet) diagnostic.sheet = candidate.sheet.name;
+    }
+    if (error.analysis) {
+      error.analysis.profile = candidate.profile;
+      error.analysis.sheetName = candidate.sheet.name;
+      error.analysis.format = workbook.format;
+      error.analysis.imageReferences = workbook.imageReferences;
+    }
+    throw error;
+  }
+  return {
+    ...parsed,
+    profile: candidate.profile,
+    sheetName: candidate.sheet.name,
+    format: workbook.format,
+    imageReferences: workbook.imageReferences,
+    diagnosticsTruncated: parsed.diagnosticsTruncated ?? false,
+    diagnosticTotal: parsed.diagnosticTotal ?? parsed.warnings.length,
+    warnings: parsed.warnings.map((diagnostic) => ({
+      ...diagnostic,
+      sheet: diagnostic.sheet ?? candidate.sheet.name,
+    })),
+  };
 }

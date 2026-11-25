@@ -1,5 +1,14 @@
 export const MEDIA_VARIANTS = ['thumb', 'display'] as const;
 
+export const MEDIA_ASSET_ORIGINS = [
+  'LEGACY_UNKNOWN',
+  'MANUAL_UPLOAD',
+  'CALCULATION_UPLOAD',
+  'PRICE_LIST_IMPORT',
+] as const;
+
+export type MediaAssetOrigin = (typeof MEDIA_ASSET_ORIGINS)[number];
+
 export type MediaVariant = (typeof MEDIA_VARIANTS)[number];
 
 export interface ImageReference {
@@ -9,6 +18,10 @@ export interface ImageReference {
   width: number;
   height: number;
   updatedAt: string;
+}
+
+export interface VersionedImageReference extends ImageReference {
+  origin: MediaAssetOrigin;
 }
 
 export type NullableImageReference = ImageReference | null;

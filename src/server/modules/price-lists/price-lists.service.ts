@@ -1,8 +1,10 @@
 import type {
   CreatePriceListInput,
+  ManualImageConflictPolicy,
   PriceListDto,
   PriceListEnvelope,
   PriceListImportEnvelope,
+  PriceListImportPreview,
   PriceListImportPreviewEnvelope,
   PriceListStructureEnvelope,
   PriceListsEnvelope,
@@ -14,6 +16,8 @@ import { isOrderQuantityInRange } from '../../../shared/order-quantity.js';
 import { AppError } from '../../errors/app-error.js';
 import { parsePriceListWorkbook, SpreadsheetError } from '../pricing/spreadsheet-parser.js';
 import type { UploadedSpreadsheet } from '../pricing/upload.js';
+import { analyzePriceListImport, taxPolicyForProfile } from './price-list-import-analysis.js';
+import { analyzePriceListImages, type PriceListImageAnalysis } from './price-list-import-images.js';
 import type {
   PriceListMutationContext,
   PriceListRecord,
@@ -82,8 +86,42 @@ function spreadsheetFieldErrors(diagnostics: SpreadsheetDiagnostic[]): Record<st
   return fields;
 }
 
+function confirmationFingerprint(input: {
+  list: PriceListRecord;
+  fileHash: string;
+  profile: string | undefined;
+  taxPolicy: unknown;
+  imageFingerprint: string | undefined;
+}): string {
+  const { list } = input;
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        fileHash: input.fileHash,
+        profile: input.profile ?? null,
+        taxPolicy: input.taxPolicy ?? null,
+        imageFingerprint: input.imageFingerprint ?? null,
+        list: {
+          id: list.id,
+          type: list.type,
+          active: list.active,
+          activeVersionId: list.activeVersionId,
+          minimumOrderQuantity: list.minimumOrderQuantity,
+          maximumOrderQuantity: list.maximumOrderQuantity,
+          classes: list.classes.map(({ id }) => id).sort(),
+          segments: list.segments.map(({ id }) => id).sort(),
+          updatedAt: list.updatedAt.toISOString(),
+        },
+      }),
+    )
+    .digest('hex');
+}
+
 export class PriceListsService {
-  constructor(private readonly repository?: PriceListsRepository) {}
+  constructor(
+    private readonly repository?: PriceListsRepository,
+    private readonly resolveTaxPolicy: typeof taxPolicyForProfile = taxPolicyForProfile,
+  ) {}
 
   validateAudience(type: PriceListTypeCode, audience: PriceListAudienceInput): void {
     if (type === 'KIT_COMPONENT' && audience.customerSegmentIds.length > 0) {
@@ -218,13 +256,19 @@ export class PriceListsService {
           minimumPrice: item.minimumPrice?.toString() ?? null,
           normalPrice: item.normalPrice?.toString() ?? null,
           reference: item.reference,
+          technicalInformation: item.technicalInformation,
           unitPrice: item.unitPrice?.toString() ?? null,
+          commerciallyAvailable:
+            item.commerciallyAvailable ??
+            (item.unitPrice === null ? null : Number(item.unitPrice.toString()) > 0),
           pisRate: item.pisRate.toString(),
           cofinsRate: item.cofinsRate.toString(),
           ipiRate: item.ipiRate?.toString() ?? null,
           ipiIncluded: item.ipiIncluded,
           icmsRate: item.icmsRate.toString(),
           sourceRow: item.sourceRow,
+          versionImage: item.versionImage,
+          taxComponents: item.taxComponents,
         })),
       },
       pagination: {
@@ -328,18 +372,74 @@ export class PriceListsService {
   async previewImport(
     id: string,
     upload: UploadedSpreadsheet,
+    manualImageConflictPolicy: ManualImageConflictPolicy = 'KEEP_CURRENT',
   ): Promise<PriceListImportPreviewEnvelope> {
     const list = await this.requireList(id);
     let itemCount = 0;
+    let skippedRowCount = 0;
     let warnings: SpreadsheetDiagnostic[] = [];
     let errors: SpreadsheetDiagnostic[] = [];
+    let profile: PriceListImportPreview['profile'];
+    let sheetName: string | undefined;
+    let format: PriceListImportPreview['format'] = upload.format;
+    let diagnosticsTruncated = false;
+    let diagnosticTotal = 0;
+    let analysis: ReturnType<typeof analyzePriceListImport> | undefined;
+    let imageAnalysis: PriceListImageAnalysis | undefined;
     try {
-      const parsed = parsePriceListWorkbook(list.type, upload.buffer);
+      const parsed = parsePriceListWorkbook(list.type, upload.buffer, { skipInvalidRows: true });
+      const products =
+        list.type === 'STANDALONE_PRODUCT'
+          ? await this.requireRepository().findProductsByCodes([
+              ...new Set(parsed.items.map(({ code }) => code)),
+            ])
+          : [];
+      analysis = analyzePriceListImport(parsed, products, this.resolveTaxPolicy(parsed.profile));
+      imageAnalysis = await analyzePriceListImages(parsed, products, manualImageConflictPolicy);
+      analysis.imageSummary = imageAnalysis.summary;
       itemCount = parsed.items.length;
-      warnings = parsed.warnings;
+      skippedRowCount = parsed.skippedRowCount ?? 0;
+      warnings = [...analysis.warnings, ...imageAnalysis.warnings];
+      errors = [...analysis.errors, ...imageAnalysis.errors];
+      profile = parsed.profile;
+      sheetName = parsed.sheetName;
+      format = parsed.format;
+      diagnosticsTruncated =
+        (parsed.diagnosticsTruncated ?? false) || analysis.diagnosticsTruncated;
+      diagnosticTotal =
+        analysis.diagnosticTotal + imageAnalysis.errors.length + imageAnalysis.warnings.length;
     } catch (error) {
       if (!(error instanceof SpreadsheetError)) throw error;
       errors = error.diagnostics;
+      diagnosticsTruncated = error.diagnosticsTruncated;
+      diagnosticTotal = error.diagnosticTotal;
+      const partial = error.analysis;
+      if (partial?.items) {
+        const parsed = {
+          type: list.type,
+          items: partial.items,
+          warnings: partial.warnings ?? [],
+          ...partial,
+        };
+        const products =
+          list.type === 'STANDALONE_PRODUCT'
+            ? await this.requireRepository().findProductsByCodes([
+                ...new Set(parsed.items.map(({ code }) => code)),
+              ])
+            : [];
+        analysis = analyzePriceListImport(parsed, products, this.resolveTaxPolicy(parsed.profile));
+        imageAnalysis = await analyzePriceListImages(parsed, products, manualImageConflictPolicy);
+        analysis.imageSummary = imageAnalysis.summary;
+        itemCount = parsed.items.length;
+        warnings = [...analysis.warnings, ...imageAnalysis.warnings];
+        errors = [...errors, ...analysis.errors, ...imageAnalysis.errors].slice(0, 100);
+        profile = parsed.profile;
+        sheetName = parsed.sheetName;
+        format = parsed.format ?? format;
+        diagnosticTotal +=
+          analysis.diagnosticTotal + imageAnalysis.errors.length + imageAnalysis.warnings.length;
+        diagnosticsTruncated = diagnosticsTruncated || diagnosticTotal > 100;
+      }
     }
     if (errors.length === 0) {
       const duplicate = await this.requireRepository().findVersionByHash(id, upload.fileHash);
@@ -349,19 +449,70 @@ export class PriceListsService {
           code: 'PRICE_LIST_FILE_ALREADY_IMPORTED',
           message: `Este arquivo já foi importado como versão ${duplicate.version}.`,
         });
+        diagnosticTotal += 1;
       }
     }
+    errors = errors.slice(0, 100);
+    warnings = warnings.slice(0, Math.max(0, 100 - errors.length));
+    diagnosticsTruncated =
+      diagnosticsTruncated || diagnosticTotal > errors.length + warnings.length;
     return {
       data: {
         preview: {
-          priceList: { id: list.id, code: list.code, name: list.name, type: list.type },
+          priceList: {
+            id: list.id,
+            code: list.code,
+            name: list.name,
+            type: list.type,
+            minimumOrderQuantity: list.minimumOrderQuantity,
+            maximumOrderQuantity: list.maximumOrderQuantity,
+            customerClasses: list.classes,
+            customerSegments: list.segments,
+          },
           fileName: upload.fileName,
           fileSize: upload.buffer.length,
           fileHash: upload.fileHash,
+          ...(format ? { format } : {}),
+          ...(sheetName ? { sheetName } : {}),
+          ...(profile ? { profile } : {}),
           valid: errors.length === 0,
           itemCount,
+          skippedRowCount,
+          ...(analysis
+            ? {
+                sourceRowCount: analysis.sourceRowCount,
+                effectiveRowCount: analysis.effectiveRowCount,
+                uniqueCodeCount: analysis.uniqueCodeCount,
+                duplicateCodeCount: analysis.duplicateCodeCount,
+                zeroPriceCount: analysis.zeroPriceCount,
+                missingTechnicalInformationCount: analysis.missingTechnicalInformationCount,
+                recognizedColumns: analysis.recognizedColumns,
+                ignoredColumns: analysis.ignoredColumns,
+                taxPolicy: analysis.taxPolicy,
+                taxSummary: analysis.taxSummary,
+                productImpact: analysis.productImpact,
+                imageSummary: analysis.imageSummary,
+                ...(imageAnalysis
+                  ? {
+                      imageResults: imageAnalysis.results,
+                      imageFingerprint: imageAnalysis.fingerprint,
+                      manualImageConflictPolicy,
+                      confirmationFingerprint: confirmationFingerprint({
+                        list,
+                        fileHash: upload.fileHash,
+                        profile,
+                        taxPolicy: this.resolveTaxPolicy(profile),
+                        imageFingerprint: imageAnalysis.fingerprint,
+                      }),
+                    }
+                  : {}),
+              }
+            : {}),
           errors,
           warnings,
+          diagnosticsTruncated,
+          diagnosticTotal,
+          diagnosticCount: errors.length + warnings.length,
         },
       },
     };
@@ -370,13 +521,22 @@ export class PriceListsService {
   async confirmImport(
     id: string,
     expectedFileHash: string,
+    expectedPreviewFingerprint: string | undefined,
     upload: UploadedSpreadsheet,
     context: PriceListMutationContext,
+    manualImageConflictPolicy: ManualImageConflictPolicy = 'KEEP_CURRENT',
   ): Promise<PriceListImportEnvelope> {
     const list = await this.requireList(id);
+    if (!list.active) {
+      throw new AppError(
+        409,
+        'PRICE_LIST_CHANGED_AFTER_PREVIEW',
+        'A lista foi desativada ou alterada depois da prévia. Gere uma nova prévia.',
+      );
+    }
     let parsed;
     try {
-      parsed = parsePriceListWorkbook(list.type, upload.buffer);
+      parsed = parsePriceListWorkbook(list.type, upload.buffer, { skipInvalidRows: true });
     } catch (error) {
       if (!(error instanceof SpreadsheetError)) throw error;
       throw new AppError(422, error.code, error.message, spreadsheetFieldErrors(error.diagnostics));
@@ -388,6 +548,30 @@ export class PriceListsService {
         'O arquivo mudou desde a prévia. Gere uma nova prévia antes de confirmar.',
       );
     }
+    const products =
+      list.type === 'STANDALONE_PRODUCT'
+        ? await this.requireRepository().findProductsByCodes([
+            ...new Set(parsed.items.map(({ code }) => code)),
+          ])
+        : [];
+    const analysis = analyzePriceListImport(
+      parsed,
+      products,
+      this.resolveTaxPolicy(parsed.profile),
+    );
+    const imageAnalysis = await analyzePriceListImages(parsed, products, manualImageConflictPolicy);
+    const blockingErrors = [...analysis.errors, ...imageAnalysis.errors];
+    if (blockingErrors.length > 0) {
+      const first = blockingErrors[0]!;
+      throw new AppError(422, first.code, first.message, spreadsheetFieldErrors(blockingErrors));
+    }
+    const actualPreviewFingerprint = confirmationFingerprint({
+      list,
+      fileHash: upload.fileHash,
+      profile: parsed.profile,
+      taxPolicy: this.resolveTaxPolicy(parsed.profile),
+      imageFingerprint: imageAnalysis.fingerprint,
+    });
     if (await this.requireRepository().findVersionByHash(id, upload.fileHash)) {
       throw new AppError(
         409,
@@ -395,16 +579,44 @@ export class PriceListsService {
         'Este arquivo já foi importado para a lista.',
       );
     }
-    const version = await this.requireRepository().importVersion(
-      { list, upload, items: parsed.items, warnings: parsed.warnings },
+    if (!expectedPreviewFingerprint) {
+      throw new AppError(
+        428,
+        'PRICE_LIST_PREVIEW_FINGERPRINT_REQUIRED',
+        'Gere uma nova prévia antes de confirmar a importação.',
+      );
+    }
+    if (expectedPreviewFingerprint !== actualPreviewFingerprint) {
+      throw new AppError(
+        409,
+        'PRICE_LIST_PREVIEW_CONTEXT_MISMATCH',
+        'A lista, a política ou as imagens mudaram desde a prévia. Gere uma nova prévia.',
+      );
+    }
+    const persisted = await this.requireRepository().importVersion(
+      {
+        list,
+        upload,
+        items: parsed.items,
+        warnings: [...analysis.warnings, ...imageAnalysis.warnings],
+        profile: parsed.profile,
+        taxPolicy: this.resolveTaxPolicy(parsed.profile),
+        imageAnalysis,
+        expectedListUpdatedAt: list.updatedAt,
+      },
       context,
     );
     return {
       data: {
         imported: {
           priceListId: id,
-          version: versionToDto(version),
-          warnings: parsed.warnings,
+          version: versionToDto(persisted.version),
+          itemCount: parsed.items.length,
+          skippedRowCount: parsed.skippedRowCount ?? 0,
+          unavailableItemCount: persisted.unavailableItemCount,
+          taxComponentCount: persisted.taxComponentCount,
+          imageSummary: persisted.images,
+          warnings: [...analysis.warnings, ...imageAnalysis.warnings],
         },
       },
     };
@@ -441,3 +653,4 @@ export class PriceListsService {
     }
   }
 }
+import { createHash } from 'node:crypto';

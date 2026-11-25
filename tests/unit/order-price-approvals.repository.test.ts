@@ -65,6 +65,19 @@ function snapshot(
         exceptionTotalAmount: '480.0000',
         ipiRate: '0.0000',
         icmsRate: '18.0000',
+        taxComponents: [
+          {
+            code: 'PIS_COFINS',
+            calculationMode: 'RATE_ON_UNIT_PRICE',
+            selected: true,
+            rate: '9.25000000',
+            sourceUnitAmount: '9.25000000',
+            taxBase: '92.00000000',
+            unitAmount: '8.51000000',
+            includedInPrice: false,
+            displayOrder: 1,
+          },
+        ],
       },
     ],
     ...overrides,
@@ -148,7 +161,7 @@ function fakePrisma(options: { failAudit?: boolean } = {}) {
             stagedRow = {
               ...data,
               status: 'PENDING',
-              items: nested.createMany.data,
+              items: nested.createMany.data.map((item) => ({ ...item, taxComponents: [] })),
               reviewedByUserId: null,
               reviewedByNameSnapshot: null,
               reviewedByEmailSnapshot: null,
@@ -160,6 +173,18 @@ function fakePrisma(options: { failAudit?: boolean } = {}) {
               consumedOrder: null,
             };
             return stagedRow;
+          },
+        },
+        orderApprovalItemTaxComponent: {
+          createMany: async ({ data }: { data: Record<string, unknown>[] }) => {
+            if (!stagedRow) throw new Error('approval row missing');
+            const items = stagedRow.items as Record<string, unknown>[];
+            for (const component of data) {
+              const item = items.find(
+                (candidate) => candidate.id === component.orderApprovalItemId,
+              );
+              (item?.taxComponents as Record<string, unknown>[]).push(component);
+            }
           },
         },
         auditLog: {
@@ -184,7 +209,7 @@ describe('PrismaOrderPriceApprovalsRepository', () => {
 
   it('cria solicitação, itens e auditoria sanitizada no mesmo commit', async () => {
     const prisma = fakePrisma();
-    const ids = ['request-1', 'item-1'];
+    const ids = ['request-1', 'item-1', 'tax-1'];
     const repository = new PrismaOrderPriceApprovalsRepository(prisma, {
       clock: { now: () => now },
       idGenerator: () => ids.shift() ?? 'unexpected-id',
@@ -198,6 +223,10 @@ describe('PrismaOrderPriceApprovalsRepository', () => {
     });
     expect(prisma.committed.rows).toHaveLength(1);
     expect(prisma.committed.rows[0]?.items as unknown[]).toHaveLength(1);
+    expect(
+      (prisma.committed.rows[0]?.items as Array<Record<string, unknown>>)[0]
+        ?.taxComponents as unknown[],
+    ).toHaveLength(1);
     expect(prisma.committed.audits).toHaveLength(1);
     expect(prisma.committed.audits[0]).toMatchObject({
       action: 'ORDER_PRICE_APPROVAL_REQUESTED',
@@ -309,7 +338,7 @@ describe('PrismaOrderPriceApprovalsRepository', () => {
   });
   it('substitui somente uma solicitacao pendente do mesmo solicitante e audita as duas mudancas', async () => {
     const prisma = fakePrisma();
-    const ids = ['request-1', 'item-1', 'request-2', 'item-2'];
+    const ids = ['request-1', 'item-1', 'tax-1', 'request-2', 'item-2', 'tax-2'];
     const repository = new PrismaOrderPriceApprovalsRepository(prisma, {
       clock: { now: () => now },
       idGenerator: () => ids.shift() ?? 'unused-id',

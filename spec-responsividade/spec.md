@@ -117,15 +117,15 @@ As regras devem responder ao espaço disponível e não a modelos específicos d
 abaixo define larguras mínimas de validação, sem obrigar o uso exato desses valores como breakpoints
 CSS.
 
-| Categoria | Viewports mínimas de validação | Intenção |
-| --- | --- | --- |
-| Celular compacto | 320 × 568 e 360 × 640 | Detectar mínimos rígidos, corte e modais altos |
-| Celular atual | 390 × 844 e 412 × 915 | Validar o uso móvel principal |
-| Celular horizontal | 667 × 375 e 844 × 390 | Validar baixa altura e orientação horizontal |
-| Tablet | 768 × 1024 e 1024 × 768 | Validar transição entre composições |
-| Notebook | 1280 × 720 e 1366 × 768 | Validar altura limitada e layout padrão |
-| Desktop | 1440 × 900 e 1920 × 1080 | Validar densidade e limites de conteúdo |
-| Ultrawide | 2560 × 1080 | Validar centralização e largura de leitura |
+| Categoria          | Viewports mínimas de validação | Intenção                                       |
+| ------------------ | ------------------------------ | ---------------------------------------------- |
+| Celular compacto   | 320 × 568 e 360 × 640          | Detectar mínimos rígidos, corte e modais altos |
+| Celular atual      | 390 × 844 e 412 × 915          | Validar o uso móvel principal                  |
+| Celular horizontal | 667 × 375 e 844 × 390          | Validar baixa altura e orientação horizontal   |
+| Tablet             | 768 × 1024 e 1024 × 768        | Validar transição entre composições            |
+| Notebook           | 1280 × 720 e 1366 × 768        | Validar altura limitada e layout padrão        |
+| Desktop            | 1440 × 900 e 1920 × 1080       | Validar densidade e limites de conteúdo        |
+| Ultrawide          | 2560 × 1080                    | Validar centralização e largura de leitura     |
 
 O sistema deve permanecer funcional entre esses pontos, e não somente nas dimensões exatas listadas.
 
@@ -596,4 +596,3 @@ A iniciativa será considerada concluída quando:
 - A suíte atual usa predominantemente 390 × 844 e não constitui evidência suficiente para declarar
   suporte a todas as resoluções.
 - Nenhuma mudança de aplicação foi realizada durante a análise que originou esta especificação.
-

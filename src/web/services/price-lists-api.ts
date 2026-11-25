@@ -1,5 +1,6 @@
 import type {
   CreatePriceListInput,
+  ManualImageConflictPolicy,
   PriceListEnvelope,
   PriceListImportEnvelope,
   PriceListImportPreviewEnvelope,
@@ -19,13 +20,20 @@ function json(method: string, body?: unknown): RequestInit {
   };
 }
 
-function spreadsheet(file: File, expectedFileHash?: string): RequestInit {
+function spreadsheet(
+  file: File,
+  expectedFileHash?: string,
+  previewFingerprint?: string,
+  manualImageConflictPolicy: ManualImageConflictPolicy = 'KEEP_CURRENT',
+): RequestInit {
   return {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
       'x-file-name': encodeURIComponent(file.name),
       ...(expectedFileHash ? { 'x-expected-file-hash': expectedFileHash } : {}),
+      ...(previewFingerprint ? { 'x-preview-fingerprint': previewFingerprint } : {}),
+      'x-manual-image-conflict-policy': manualImageConflictPolicy,
     },
     body: file,
   };
@@ -83,10 +91,11 @@ export function setPriceListActiveVersion(
 export function previewPriceListImport(
   id: string,
   file: File,
+  manualImageConflictPolicy: ManualImageConflictPolicy = 'KEEP_CURRENT',
 ): Promise<PriceListImportPreviewEnvelope> {
   return apiRequest<PriceListImportPreviewEnvelope>(
     `/api/v1/price-lists/${encodeURIComponent(id)}/import/preview`,
-    spreadsheet(file),
+    spreadsheet(file, undefined, undefined, manualImageConflictPolicy),
   );
 }
 
@@ -94,10 +103,12 @@ export function confirmPriceListImport(
   id: string,
   file: File,
   expectedFileHash: string,
+  previewFingerprint?: string,
+  manualImageConflictPolicy: ManualImageConflictPolicy = 'KEEP_CURRENT',
 ): Promise<PriceListImportEnvelope> {
   return apiRequest<PriceListImportEnvelope>(
     `/api/v1/price-lists/${encodeURIComponent(id)}/import/confirm`,
-    spreadsheet(file, expectedFileHash),
+    spreadsheet(file, expectedFileHash, previewFingerprint, manualImageConflictPolicy),
   );
 }
 

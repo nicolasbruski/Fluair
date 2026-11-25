@@ -42,7 +42,7 @@ describe('últimos preços vendidos', () => {
           id: customerId,
           code: 'C-01',
           legalName: 'Cliente',
-          cnpj: null,
+          taxId: null,
           city: null,
           state: null,
           customerClass: null,

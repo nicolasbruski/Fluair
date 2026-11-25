@@ -1,6 +1,7 @@
 import type { AuditInput } from '../../src/server/modules/auth/auth.types.js';
 import type {
   CreateCustomerInput,
+  CustomerImportCommitInput,
   CustomerClassificationLookup,
   CustomerListQuery,
   CustomerListResult,
@@ -59,7 +60,7 @@ export const sampleCustomer: CustomerRecord = {
   id: '10000000-0000-4000-8000-000000000001',
   code: 'C01619',
   legalName: 'Expresso Figueiredo',
-  cnpj: '12345678000190',
+  taxId: '04252011000110',
   city: 'São Paulo',
   state: 'SP',
   segment: 'FROTISTA',
@@ -87,7 +88,7 @@ function matches(customer: CustomerRecord, query: Omit<CustomerListQuery, 'page'
     const haystack = [
       customer.code,
       customer.legalName,
-      customer.cnpj,
+      customer.taxId,
       customer.city,
       customer.state,
       customer.segment,
@@ -105,6 +106,8 @@ function matches(customer: CustomerRecord, query: Omit<CustomerListQuery, 'page'
 export class InMemoryCustomersRepository implements CustomersRepository {
   readonly customers = new Map<string, CustomerRecord>();
   readonly audits: AuditInput[] = [];
+  failImportAfterRows: number | null = null;
+  importCodeConflict = false;
 
   constructor() {
     this.customers.set(sampleCustomer.id, structuredClone(sampleCustomer));
@@ -145,6 +148,93 @@ export class InMemoryCustomersRepository implements CustomersRepository {
 
   async findById(id: string) {
     return structuredClone(this.customers.get(id) ?? null);
+  }
+
+  async importContext(codes: string[], taxIds: string[]) {
+    return {
+      customerClasses: structuredClone(Object.values(customerClasses)),
+      customerSegments: structuredClone(Object.values(customerSegments)),
+      customers: structuredClone(
+        [...this.customers.values()].filter(
+          (customer) =>
+            codes.includes(customer.code) || (!!customer.taxId && taxIds.includes(customer.taxId)),
+        ),
+      ),
+    };
+  }
+
+  async commitImport(input: CustomerImportCommitInput) {
+    if (this.importCodeConflict) return { outcome: 'code_conflict' as const };
+    const customersBefore = structuredClone([...this.customers.entries()]);
+    const auditsBefore = structuredClone(this.audits);
+    let createdCount = 0;
+    let updatedCount = 0;
+    let processed = 0;
+    try {
+      for (const row of input.rows) {
+        const current = [...this.customers.values()].find((customer) => customer.code === row.code);
+        const customerClass =
+          Object.values(customerClasses).find((item) => item.id === row.customerClassId) ?? null;
+        const customerSegment =
+          Object.values(customerSegments).find((item) => item.id === row.customerSegmentId) ?? null;
+        if (!current) {
+          const id = `10000000-0000-4000-8000-${String(this.customers.size + 1).padStart(12, '0')}`;
+          this.customers.set(id, {
+            id,
+            ...row,
+            customerClass,
+            customerSegment,
+            seller: null,
+            representative: null,
+            internalNote: null,
+            orderNote: null,
+            active: true,
+            createdAt: now,
+            updatedAt: now,
+          });
+          createdCount += 1;
+        } else {
+          const changed =
+            current.legalName !== row.legalName ||
+            current.taxId !== row.taxId ||
+            current.city !== row.city ||
+            current.state !== row.state ||
+            current.segment !== row.segment ||
+            (current.customerClass?.id ?? null) !== row.customerClassId ||
+            (current.customerSegment?.id ?? null) !== row.customerSegmentId;
+          if (changed) {
+            this.customers.set(current.id, {
+              ...current,
+              ...row,
+              customerClass,
+              customerSegment,
+              updatedAt: new Date(now.getTime() + 1_000),
+            });
+            updatedCount += 1;
+          }
+        }
+        processed += 1;
+        if (this.failImportAfterRows !== null && processed >= this.failImportAfterRows) {
+          throw new Error('Falha intencional na importaÃ§Ã£o.');
+        }
+      }
+      const unchangedCount = input.rows.length - createdCount - updatedCount;
+      this.audits.push({
+        ...structuredClone(input.audit),
+        metadata: {
+          ...structuredClone(input.audit.metadata),
+          createdCount,
+          updatedCount,
+          unchangedCount,
+        },
+      });
+      return { outcome: 'success' as const, createdCount, updatedCount, unchangedCount };
+    } catch (error) {
+      this.customers.clear();
+      for (const [id, customer] of customersBefore) this.customers.set(id, customer);
+      this.audits.splice(0, this.audits.length, ...auditsBefore);
+      throw error;
+    }
   }
 
   async list(query: CustomerListQuery): Promise<CustomerListResult> {
@@ -191,7 +281,7 @@ export class InMemoryCustomersRepository implements CustomersRepository {
       id,
       code: input.code,
       legalName: input.legalName,
-      cnpj: input.cnpj,
+      taxId: input.taxId,
       city: input.city,
       state: input.state,
       segment: input.segment,
@@ -230,7 +320,7 @@ export class InMemoryCustomersRepository implements CustomersRepository {
       ...current,
       code: input.code,
       legalName: input.legalName,
-      cnpj: input.cnpj,
+      taxId: input.taxId,
       city: input.city,
       state: input.state,
       segment: input.segment,

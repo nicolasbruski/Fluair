@@ -263,6 +263,7 @@ describe('catálogo de pedidos com várias listas', () => {
       description: 'Produto',
       reference: 'REF',
       unitPrice: new Prisma.Decimal('15'),
+      commerciallyAvailable: true,
       pisRate: new Prisma.Decimal('1.65'),
       cofinsRate: new Prisma.Decimal('7.6'),
       ipiRate: new Prisma.Decimal('3.25'),
@@ -363,6 +364,21 @@ describe('catálogo de pedidos com várias listas', () => {
       ipiIncluded: false,
       taxes: { ipi: { selected: true, unitAmount: '0.4875' } },
     });
+
+    product.commerciallyAvailable = false;
+    await expect(
+      new OrdersService(prisma).quote({
+        customerId,
+        lines: [
+          {
+            kind: 'STANDALONE_PRODUCT',
+            productCode: 'P-01',
+            priceListVersionId: versionId,
+            quantity: 1,
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: 'ORDER_ITEMS_NOT_AVAILABLE' });
   });
 
   it('cota produto avulso pelo segmento sem exigir classe do cliente', async () => {

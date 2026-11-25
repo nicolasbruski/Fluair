@@ -1,5 +1,6 @@
 import { ROLE_CODES, type AuthenticatedUser } from '../shared/auth.js';
 import type { Customer, CustomerClass, CustomerSegment } from '../shared/customers.js';
+import { formatFiscalDocument } from '../shared/fiscal-document.js';
 import type { LastOrderPrice } from '../shared/last-order-price.js';
 import type { CalculationDetail } from '../shared/pricing.js';
 import type {
@@ -16,12 +17,7 @@ import type {
   OrderPriceViolation,
 } from '../shared/order-price-approvals.js';
 import { orderTotalQuantity } from '../shared/order-quantity.js';
-import {
-  orderAmount,
-  orderLineAmount,
-  orderTaxUnitAmount,
-  orderUnitAmount,
-} from '../shared/order-money.js';
+import { orderAmount, orderLineAmount } from '../shared/order-money.js';
 import { descriptionWithoutUser } from './display-text.js';
 import { customerDraftLabel } from './order-draft-tabs.js';
 import { createMediaImage } from './components/media-image.js';
@@ -74,6 +70,11 @@ function ensureTaxes(item: CartItem): NonNullable<CartItem['taxes']> {
     ipi: item.ipiRate ?? item.taxRate ?? 0,
   });
   return item.taxes;
+}
+
+function ensureSelectedTaxCodes(item: CartItem) {
+  item.selectedTaxCodes ??= item.taxComponents?.map(({ code }) => code) ?? [];
+  return item.selectedTaxCodes;
 }
 
 let currentUser: AuthenticatedUser | null = null;
@@ -156,11 +157,10 @@ function canOverridePrices(): boolean {
   return Boolean(currentUser?.permissions.includes('price.override'));
 }
 function customerDetails(customer: Customer): string {
-  const cnpj = customer.cnpj
-    ? customer.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5')
-    : '---';
+  const taxId = customer.taxId ?? customer.cnpj;
+  const formattedTaxId = taxId ? formatFiscalDocument(taxId) : '---';
   const location = [customer.city, customer.state].filter(Boolean).join('/') || '---';
-  return `CNPJ: ${cnpj} · Cidade/Estado: ${location}`;
+  return `CPF/CNPJ: ${formattedTaxId} · Cidade/Estado: ${location}`;
 }
 function apiMessage(error: unknown, fallback: string): string {
   return error instanceof ApiError ? error.message : fallback;
@@ -345,6 +345,9 @@ function orderInput() {
               icms: ensureTaxes(item).icms.selected,
               ipi: ensureTaxes(item).ipi.selected,
             },
+            ...(item.taxComponents?.length
+              ? { selectedTaxCodes: ensureSelectedTaxCodes(item) }
+              : {}),
           }
         : {
             kind: item.kind,
@@ -358,6 +361,9 @@ function orderInput() {
               icms: ensureTaxes(item).icms.selected,
               ipi: ensureTaxes(item).ipi.selected,
             },
+            ...(item.taxComponents?.length
+              ? { selectedTaxCodes: ensureSelectedTaxCodes(item) }
+              : {}),
           },
     ),
   };
@@ -579,14 +585,25 @@ function renderOrderReview(quote: OrderQuoteEnvelope['data']): void {
     copy.append(title, meta, reference);
     const values = document.createElement('div');
     values.className = 'order-review-item-values';
-    values.textContent = `${line.quantity} × ${money(line.finalUnitPrice)} = ${money(line.subtotal)}`;
+    const total = document.createElement('div');
+    total.className = 'order-review-item-total';
+    total.textContent = `${line.quantity} × ${money(line.finalUnitPrice)} = ${money(line.subtotal)}`;
+    values.append(total);
     if (line.taxes) {
       const taxes = document.createElement('div');
-      const applied = line.taxes
-        ? (['pis', 'cofins', 'icms', 'ipi'] as const)
-            .filter((code) => line.taxes[code].selected)
-            .map((code) => `${code.toUpperCase()} ${percentage(line.taxes[code].rate)}`)
-        : [];
+      taxes.className = 'order-review-item-taxes';
+      const applied = line.taxes.components?.length
+        ? line.taxes.components.map((component) => {
+            const value = component.selected
+              ? `${money(component.unitAmount)}${component.includedInPrice ? ' incluído' : ' somado'}`
+              : 'não selecionado';
+            return `${component.code}${component.rate ? ` ${percentage(component.rate)}` : ''}: ${value}`;
+          })
+        : line.taxes
+          ? (['pis', 'cofins', 'icms', 'ipi'] as const)
+              .filter((code) => line.taxes[code].selected)
+              .map((code) => `${code.toUpperCase()} ${percentage(line.taxes[code].rate)}`)
+          : [];
       taxes.textContent = line.taxes
         ? applied.length
           ? `Base ${money(line.negotiatedUnitPrice)} · ${applied.join(' · ')} · Impostos ${money(line.taxes.totalUnitAmount)}`
@@ -804,6 +821,20 @@ function approvalCart(detail: MyOrderPriceApprovalDetail): CartItem[] {
             icms: Number(item.icmsRate ?? 0),
             ipi: Number(item.ipiRate ?? 0),
           }),
+      taxComponents: item.taxComponents?.map((component) => ({
+        code: component.code,
+        calculationMode: component.calculationMode,
+        rate: component.rate,
+        sourceUnitAmount: component.sourceUnitAmount,
+        sourceTaxBase: component.taxBase,
+        includedInPrice: component.includedInPrice,
+        sourceLabel: component.code,
+        sourceColumn: null,
+        displayOrder: component.displayOrder,
+      })),
+      selectedTaxCodes: item.taxComponents
+        ?.filter((component) => component.selected)
+        .map(({ code }) => code),
       referencePrice: Number(item.referenceUnitPrice),
       priceEdited: item.negotiatedUnitPrice !== item.referenceUnitPrice,
       priceReference: item.priceReference,
@@ -1614,6 +1645,7 @@ function catalogCard(item: CatalogItem, canAdd = true): HTMLDivElement {
       cofinsRate: Number(range.cofinsRate ?? 0),
       ipiRate: Number(range.ipiRate ?? 0),
       icmsRate: Number(range.icmsRate ?? 0),
+      ...(range.taxComponents ? { taxComponents: range.taxComponents } : {}),
     }));
     const productCartItem = (range: (typeof item.priceRanges)[number] | undefined): CartItem => ({
       key: `product:${item.code}:${range?.priceListVersionId ?? item.priceListVersionId}`,
@@ -1629,6 +1661,8 @@ function catalogCard(item: CatalogItem, canAdd = true): HTMLDivElement {
         icms: Number(range?.icmsRate ?? item.icmsRate ?? 0),
         ipi: Number(range?.ipiRate ?? item.ipiRate ?? 0),
       }),
+      taxComponents: range?.taxComponents ?? item.taxComponents,
+      selectedTaxCodes: (range?.taxComponents ?? item.taxComponents)?.map(({ code }) => code),
       referencePrice: Number(range?.maximumPrice ?? item.unitPrice),
       priceEdited: false,
       priceReference: 'UNIT',
@@ -2016,7 +2050,7 @@ function renderCart(): void {
       if (parsed === null) return;
       item.price = parsed;
       item.priceEdited = Math.abs(item.price - item.referencePrice) > 0.0001;
-      subtotal.textContent = `Impostos ${money(orderTaxUnitAmount(item))} · Unitário final ${money(orderUnitAmount(item))} · Total ${money(orderLineAmount(item))}`;
+      subtotal.textContent = money(orderLineAmount(item));
       updateCartSummary();
       scheduleDraftAutosave();
     });
@@ -2037,7 +2071,38 @@ function renderCart(): void {
     taxOptions.setAttribute('role', 'group');
     taxOptions.setAttribute('aria-label', 'Somar impostos ao preço-base');
     taxField.append(taxLabel, taxOptions);
-    {
+    if (item.taxComponents?.length) {
+      const selectedCodes = ensureSelectedTaxCodes(item);
+      for (const component of [...item.taxComponents].sort(
+        (left, right) => left.displayOrder - right.displayOrder,
+      )) {
+        const option = document.createElement('label');
+        option.className = 'order-cart-tax-option';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.checked = selectedCodes.includes(component.code);
+        const detail = component.rate
+          ? percentage(component.rate)
+          : component.sourceUnitAmount
+            ? money(component.sourceUnitAmount)
+            : '';
+        checkbox.setAttribute(
+          'aria-label',
+          `${checkbox.checked ? 'Remover' : 'Aplicar'} ${component.code} em ${item.code}`,
+        );
+        checkbox.addEventListener('change', () => {
+          item.selectedTaxCodes = checkbox.checked
+            ? [...new Set([...ensureSelectedTaxCodes(item), component.code])]
+            : ensureSelectedTaxCodes(item).filter((code) => code !== component.code);
+          invalidateQuote();
+          renderCart();
+          scheduleDraftAutosave();
+        });
+        const inclusion = component.includedInPrice ? ' · incluído' : '';
+        option.append(checkbox, `${component.code}${detail ? ` ${detail}` : ''}${inclusion}`);
+        taxOptions.append(option);
+      }
+    } else {
       const taxes = ensureTaxes(item);
       const labels: Array<[keyof typeof taxes, string]> = [
         ['pis', 'PIS'],
@@ -2068,10 +2133,13 @@ function renderCart(): void {
     const subtotal = document.createElement('div');
     subtotal.className = 'order-cart-subtotal';
     subtotal.setAttribute('aria-label', `Total do item ${item.code}`);
-    subtotal.textContent = `Impostos ${money(orderTaxUnitAmount(item))} · Unitário final ${money(orderUnitAmount(item))} · Total ${money(orderLineAmount(item))}`;
+    subtotal.textContent = money(orderLineAmount(item));
+    const taxHeader = document.createElement('div');
+    taxHeader.className = 'order-cart-tax-header';
+    taxHeader.append(taxLabel, subtotal);
+    taxField.replaceChildren(taxHeader, taxOptions);
     controls.append(quantityField, priceField);
     controls.append(taxField);
-    controls.append(subtotal);
     itemCopy.append(description, reference, source);
     itemSummary.append(itemCopy);
     row.append(top, itemSummary, controls);

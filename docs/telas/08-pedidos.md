@@ -54,12 +54,13 @@ a lista e mostra, lado a lado e com cor neutra, o menor `Valor` disponível entr
 mínimo e o `Valor` daquela lista como máximo. As listas aparecem uma abaixo da outra. O maior valor
 entre elas é a referência inicial da linha e identifica a versão usada na validação; o usuário pode
 informar o preço negociado sem alterar a referência armazenada. Kits também usam cor neutra nas
-referências. Cada oferta avulsa carrega PIS, Cofins, ICMS e IPI da versão da respectiva lista.
-No carrinho, os quatro impostos começam marcados, possuem alíquota somente leitura e podem ser
-aplicados individualmente. O preço final unitário é o preço-base acrescido da soma simples dos
-impostos marcados, cada um calculado sobre o preço-base; o subtotal multiplica esse preço final pela
-quantidade. Trocar a lista substitui as alíquotas e recalcula o valor. Kits usam as alíquotas únicas
-da versão imutável da lista com estrutura; arquivos antigos sem essas colunas usam alíquota zero.
+referências. Cada oferta avulsa carrega os componentes fiscais fotografados no item da versão da
+respectiva lista. O carrinho preserva códigos combinados, como `PIS_COFINS`, permite selecionar
+componentes e exibe alíquota ou valor de origem em modo somente leitura. O navegador envia somente
+a seleção; o backend reaplica modo de cálculo, base, inclusão no preço e arredondamento. Componentes
+incluídos são informativos e não são somados novamente. Trocar a lista substitui a fotografia fiscal
+e exige nova cotação. Listas antigas e kits continuam usando a projeção compatível de PIS, Cofins,
+ICMS e IPI sobre o preço-base, sem alterar pedidos históricos.
 
 Com um cliente selecionado, cada linha do carrinho consulta e mostra o último preço unitário
 efetivamente negociado para aquele cliente. A consulta considera somente pedidos `SUBMITTED`: para
@@ -142,7 +143,9 @@ pode consultar seu snapshot e os estados de entrega; administradores podem consu
 pedido. `ACCEPTED` significa somente aceitação pelo provedor, pois o webhook foi adiado.
 
 No corpo HTML e na versão em texto do e-mail, cada item informa separadamente a **Referência**
-comercial, como `VRE-9932`, o **Preço unitário** negociado e o **Preço com impostos**. No HTML,
+comercial, como `VRE-9932`, o **Preço unitário** negociado e o **Preço com impostos**. Pedidos novos
+também apresentam cada componente do snapshot, sua alíquota quando aplicável, valor unitário,
+seleção e indicação de valor incluído ou somado, sem consultar a lista ativa atual. No HTML,
 **Total de itens** e **Valor Total** ocupam a última linha da tabela de itens, nas duas colunas mais à
 direita. O valor monetário usa tipografia maior e em negrito para se destacar do restante do resumo.
 

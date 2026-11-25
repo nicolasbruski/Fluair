@@ -5,7 +5,7 @@ import type { AuthenticatedUser } from '../../../shared/auth.js';
 import { getRequestId } from '../../middleware/request-context.js';
 import { requirePermission } from '../auth/auth.middleware.js';
 import type { AuthService } from '../auth/auth.service.js';
-import { spreadsheetUpload } from '../pricing/upload.js';
+import { DEFAULT_MAX_SPREADSHEET_SIZE, spreadsheetUpload } from '../pricing/upload.js';
 import { calculationSaveUpload } from './calculation-multipart.js';
 import type { CalculationsService } from './calculations.service.js';
 import { calculationIdSchema, calculationListQuerySchema } from './calculations.schemas.js';
@@ -30,18 +30,20 @@ function context(res: Response, req: Request) {
   };
 }
 
-const rawSpreadsheet = express.raw({ type: 'application/octet-stream', limit: '10mb' });
-const calculationSaveBody = express.raw({
-  type: (req) => {
-    const type = req.headers['content-type'] ?? '';
-    return /^application\/octet-stream\b/i.test(type) || /^multipart\/form-data\b/i.test(type);
-  },
-  limit: '16mb',
-});
+function calculationSaveBody(spreadsheetMaxBytes: number) {
+  return express.raw({
+    type: (req) => {
+      const type = req.headers['content-type'] ?? '';
+      return /^application\/octet-stream\b/i.test(type) || /^multipart\/form-data\b/i.test(type);
+    },
+    limit: spreadsheetMaxBytes + 6 * 1024 * 1024,
+  });
+}
 
 export function createCalculationsRouter(
   auth: AuthService,
   calculations: CalculationsService,
+  spreadsheetMaxBytes = DEFAULT_MAX_SPREADSHEET_SIZE,
 ): Router {
   const router = Router();
   router.use((_req, res, next) => {
@@ -63,16 +65,18 @@ export function createCalculationsRouter(
   router.post(
     '/preview/:priceListId',
     requirePermission(auth, 'calculation.create'),
-    rawSpreadsheet,
+    express.raw({ type: 'application/octet-stream', limit: spreadsheetMaxBytes }),
     async (req, res) => {
       const priceListId = priceListIdSchema.parse(req.params.priceListId);
-      res.status(200).json(await calculations.preview(priceListId, spreadsheetUpload(req)));
+      res
+        .status(200)
+        .json(await calculations.preview(priceListId, spreadsheetUpload(req, spreadsheetMaxBytes)));
     },
   );
   router.post(
     '/save/:priceListId',
     requirePermission(auth, 'calculation.create'),
-    calculationSaveBody,
+    calculationSaveBody(spreadsheetMaxBytes),
     async (req, res) => {
       const priceListId = priceListIdSchema.parse(req.params.priceListId);
       const upload = calculationSaveUpload(req);

@@ -741,7 +741,12 @@ export class CalculationsService {
 
         let kitImageId = kit.currentImageId;
         if (processedImage) {
-          const assetId = await createMediaAsset(transaction, processedImage, context.actor.id);
+          const assetId = await createMediaAsset(
+            transaction,
+            processedImage,
+            context.actor.id,
+            'CALCULATION_UPLOAD',
+          );
           const updatedKit = await transaction.kit.updateMany({
             where: { id: kit.id, currentImageId: kit.currentImageId },
             data: { currentImageId: assetId },

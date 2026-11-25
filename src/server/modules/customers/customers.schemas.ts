@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+export const customerImportExpectedHashSchema = z
+  .string({ required_error: 'Informe o hash retornado pela prévia.' })
+  .trim()
+  .regex(/^[a-f0-9]{64}$/i, 'O hash esperado é inválido.')
+  .transform((value) => value.toLowerCase());
+import { parseFiscalDocument } from '../../../shared/fiscal-document.js';
+
 const code = z
   .string()
   .trim()
@@ -12,17 +19,19 @@ const legalName = z
   .trim()
   .min(2, 'Informe uma razão social com pelo menos 2 caracteres.')
   .max(180);
-const cnpj = z
+const fiscalDocument = z
   .string()
-  .trim()
+  .max(32, 'Informe um CPF/CNPJ válido.')
+  .nullable()
   .optional()
   .transform((value, context) => {
-    const digits = value?.replace(/\D/g, '') ?? '';
-    if (digits && digits.length !== 14) {
-      context.addIssue({ code: 'custom', message: 'Informe um CNPJ com 14 dígitos.' });
+    if (value === undefined) return undefined;
+    const result = parseFiscalDocument(value);
+    if (!result.valid) {
+      context.addIssue({ code: 'custom', message: result.message });
       return z.NEVER;
     }
-    return digits || null;
+    return result.value;
   });
 const state = z
   .string()
@@ -68,7 +77,9 @@ const classificationCode = z
 const customerFields = {
   code,
   legalName,
-  cnpj,
+  taxId: fiscalDocument,
+  /** Temporary input alias used by cached versions of the web application. */
+  cnpj: fiscalDocument,
   city: optionalText(120)
     .optional()
     .transform((value) => value ?? null),
@@ -109,11 +120,36 @@ function uniqueClassificationReference(
   }
 }
 
+function validateCustomerInput(
+  input: Parameters<typeof uniqueClassificationReference>[0] & {
+    taxId?: string | null | undefined;
+    cnpj?: string | null | undefined;
+  },
+  context: z.RefinementCtx,
+): void {
+  uniqueClassificationReference(input, context);
+  if (input.taxId !== undefined && input.cnpj !== undefined && input.taxId !== input.cnpj) {
+    context.addIssue({
+      code: 'custom',
+      path: ['cnpj'],
+      message: 'CPF/CNPJ divergente do campo taxId.',
+    });
+  }
+}
+
+function canonicalCustomerInput<
+  T extends { taxId?: string | null | undefined; cnpj?: string | null | undefined },
+>(input: T): Omit<T, 'cnpj'> & { taxId: string | null } {
+  const { cnpj, ...rest } = input;
+  return { ...rest, taxId: input.taxId ?? cnpj ?? null };
+}
+
 export const customerIdSchema = z.object({ id: z.string().uuid('Cliente inválido.') });
 export const createCustomerSchema = z
   .object(customerFields)
   .strict()
-  .superRefine(uniqueClassificationReference);
+  .superRefine(validateCustomerInput)
+  .transform(canonicalCustomerInput);
 export const createCustomerPreRegistrationSchema = z
   .object({
     legalName,
@@ -124,7 +160,8 @@ export const createCustomerPreRegistrationSchema = z
 export const updateCustomerSchema = z
   .object(customerFields)
   .strict()
-  .superRefine(uniqueClassificationReference);
+  .superRefine(validateCustomerInput)
+  .transform(canonicalCustomerInput);
 
 export const customerListQuerySchema = z
   .object({

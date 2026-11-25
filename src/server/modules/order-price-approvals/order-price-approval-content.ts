@@ -62,6 +62,7 @@ function canonicalLine(item: OrderPriceApprovalItemSnapshot) {
     negotiatedUnitPrice: fixedDecimal(item.negotiatedUnitPrice, 'negotiatedUnitPrice'),
     finalUnitPrice: fixedDecimal(item.finalUnitPrice ?? item.negotiatedUnitPrice, 'finalUnitPrice'),
     taxes: item.taxes ?? null,
+    taxComponents: item.taxComponents ?? item.taxes?.components ?? null,
     minimumSubtotal: fixedDecimal(item.minimumSubtotal, 'minimumSubtotal'),
     negotiatedSubtotal: fixedDecimal(item.negotiatedSubtotal, 'negotiatedSubtotal'),
   };
@@ -155,6 +156,7 @@ export function approvalContentFromQuote(
       negotiatedUnitPrice: negotiated.toFixed(4),
       finalUnitPrice: line.finalUnitPrice,
       taxes: line.taxes,
+      ...(line.taxes.components ? { taxComponents: line.taxes.components } : {}),
       minimumSubtotal: minimum.mul(quantity).toFixed(4),
       negotiatedSubtotal: negotiated.mul(quantity).toFixed(4),
       exceptionUnitAmount: unitException.toFixed(4),

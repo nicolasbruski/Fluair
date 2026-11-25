@@ -2,6 +2,7 @@ import type { AuthenticatedUser } from '../shared/auth.js';
 import type { CustomerClass, CustomerSegment } from '../shared/customers.js';
 import type {
   CreatePriceListInput,
+  ManualImageConflictPolicy,
   PriceListDto,
   PriceListImportPreview,
   PriceListStructureEnvelope,
@@ -23,8 +24,10 @@ import {
 
 interface PendingImport {
   file: File;
+  manualImageConflictPolicy: ManualImageConflictPolicy;
   preview?: PriceListImportPreview;
   error?: string;
+  blocked?: boolean;
   busy?: boolean;
 }
 
@@ -36,11 +39,13 @@ let customerSegments: CustomerSegment[] = [];
 let editingId: string | null = null;
 let loading = false;
 let classificationsWarning = '';
+let spreadsheetMaxBytes = 30 * 1024 * 1024;
 const pendingImports = new Map<string, PendingImport>();
 let structureListId: string | null = null;
 let structurePage = 1;
 let structureSearch = '';
 let structureRequest = 0;
+let modalReturnFocus: HTMLElement | null = null;
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -96,12 +101,96 @@ function errorMessage(error: unknown): string {
 
 function diagnosticMarkup(diagnostic: SpreadsheetDiagnostic): string {
   const location = [
+    diagnostic.sheet ? `aba ${diagnostic.sheet}` : '',
     diagnostic.row ? `linha ${diagnostic.row}` : '',
     diagnostic.column ? `coluna ${diagnostic.column}` : '',
+    diagnostic.field ? `campo ${diagnostic.field}` : '',
   ]
     .filter(Boolean)
     .join(', ');
   return `<li><strong>${escapeHtml(diagnostic.code)}</strong>${location ? ` (${location})` : ''}: ${escapeHtml(diagnostic.message)}</li>`;
+}
+
+function bytesLabel(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let value = bytes / 1024;
+  let unit = units[0]!;
+  for (let index = 1; value >= 1024 && index < units.length; index += 1) {
+    value /= 1024;
+    unit = units[index]!;
+  }
+  return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 }).format(value)} ${unit}`;
+}
+
+function profileLabel(profile: PriceListImportPreview['profile']): string {
+  if (profile === 'COMMERCIAL_CATALOG_V1') return 'Catálogo comercial';
+  if (profile === 'FLAT_KIT_COMPONENT_V1') return 'Planilha plana de componentes';
+  if (profile === 'FLAT_STANDALONE_V1') return 'Planilha plana de produtos';
+  return 'Não identificado';
+}
+
+function metric(label: string, value: string | number): string {
+  return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(String(value))}</dd></div>`;
+}
+
+function taxSummaryMarkup(preview: PriceListImportPreview): string {
+  const policy = preview.taxPolicy;
+  const rows = preview.taxSummary ?? [];
+  return `<section class="price-list-preview-section" aria-labelledby="tax-${preview.priceList.id}">
+    <h4 id="tax-${preview.priceList.id}">Tributos e política</h4>
+    ${
+      policy
+        ? `<p class="price-list-policy ${policy.status === 'UNRESOLVED' ? 'is-blocking' : ''}"><strong>${escapeHtml(policy.code)}</strong> · ${policy.status === 'RESOLVED' ? 'resolvida' : policy.status === 'UNRESOLVED' ? 'pendente — confirmação bloqueada' : 'não aplicável'}${policy.rounding ? ` · arredondamento ${policy.rounding}` : ''}</p>`
+        : '<p class="price-list-muted">Sem política fiscal detalhada para este perfil.</p>'
+    }
+    ${
+      rows.length
+        ? `<div class="price-list-tax-list">${rows
+            .map(
+              (tax) =>
+                `<div><strong>${escapeHtml(tax.code)}</strong><span>${escapeHtml(tax.calculationMode)}${tax.rate === null ? '' : ` · ${escapeHtml(tax.rate)}%`} · ${tax.itemCount} item(ns)</span><small>${tax.mismatchCount ? `${tax.mismatchCount} divergência(s)` : `${tax.reconciledCount} conciliado(s)`}</small></div>`,
+            )
+            .join('')}</div>`
+        : '<p class="price-list-muted">Nenhum componente fiscal resumido.</p>'
+    }
+  </section>`;
+}
+
+function imageSummaryMarkup(preview: PriceListImportPreview, pending: PendingImport): string {
+  const summary = preview.imageSummary;
+  const manualConflicts = summary?.manualImageConflictCount ?? 0;
+  const examples = (preview.imageResults ?? []).filter(
+    ({ status }) => status !== 'NO_SOURCE_IMAGE',
+  );
+  return `<section class="price-list-preview-section" aria-labelledby="images-${preview.priceList.id}">
+    <h4 id="images-${preview.priceList.id}">Imagens</h4>
+    ${
+      summary
+        ? `<dl class="price-list-preview-metrics compact">${metric('Referenciadas', summary.referencedCount)}${metric('Válidas', summary.validCount)}${metric('Novas', summary.firstProductImageCount)}${metric('Reutilizadas', summary.reusableCurrentCount)}${metric('Incompatíveis', summary.incompatibleCount)}${metric('Sem imagem', summary.missingCount)}${metric('Conflitos manuais', manualConflicts)}${metric('Mantidas atuais', summary.keptCurrentCount)}</dl>`
+        : '<p class="price-list-muted">Este perfil não contém resumo de imagens.</p>'
+    }
+    ${
+      manualConflicts
+        ? `<fieldset class="price-list-image-policy"><legend>Conflitos com fotos manuais</legend>
+          <label><input type="radio" name="image-policy-${preview.priceList.id}" value="KEEP_CURRENT" ${pending.manualImageConflictPolicy === 'KEEP_CURRENT' ? 'checked' : ''}> Manter as fotos manuais atuais (padrão)</label>
+          <label><input type="radio" name="image-policy-${preview.priceList.id}" value="USE_SOURCE" ${pending.manualImageConflictPolicy === 'USE_SOURCE' ? 'checked' : ''}> Substituir pelas imagens da planilha</label>
+          <small>Alterar esta escolha invalida a prévia. Analise novamente antes de confirmar.</small>
+        </fieldset>`
+        : ''
+    }
+    ${
+      examples.length
+        ? `<details class="price-list-image-results"><summary>Ver classificação por produto (${examples.length})</summary><div>${examples
+            .slice(0, 50)
+            .map(
+              (image) =>
+                `<p><strong>${escapeHtml(image.code)}</strong><span>linha ${image.row} · ${escapeHtml(image.status)}${image.representation ? ` · ${escapeHtml(image.representation)}` : ''}</span></p>`,
+            )
+            .join('')}</div></details>`
+        : ''
+    }
+  </section>`;
 }
 
 function importMarkup(list: PriceListDto): string {
@@ -110,23 +199,40 @@ function importMarkup(list: PriceListDto): string {
   const preview = pending?.preview;
   const errors = preview?.errors ?? [];
   const warnings = preview?.warnings ?? [];
-  return `<div class="price-list-import" data-import-panel="${list.id}">
+  const confirmationStatusId = `price-list-confirm-status-${list.id}`;
+  return `<div class="price-list-import" data-import-panel="${list.id}" aria-live="polite" aria-busy="${pending?.busy ? 'true' : 'false'}">
+    <div class="price-list-import-target"><strong>Destino: ${escapeHtml(list.name)}</strong><span>${escapeHtml(audienceLabel(list))} · ${escapeHtml(rangeLabel(list))}</span></div>
     <label class="btn btn-ghost btn-xs price-list-file-label">
       Selecionar planilha
-      <input type="file" accept=".xls,.xlsx" data-list-file="${list.id}">
+      <input type="file" accept=".xls,.xlsx,.ods" aria-label="Selecionar planilha para ${escapeHtml(list.name)}" data-list-file="${list.id}">
     </label>
-    <span class="price-list-file-name">${pending ? escapeHtml(pending.file.name) : 'Nenhum arquivo selecionado'}</span>
-    <button class="btn btn-ghost btn-xs" type="button" data-action="preview" data-id="${list.id}" ${!pending || pending.busy ? 'disabled' : ''}>${pending?.busy && !preview ? 'Analisando…' : 'Analisar arquivo'}</button>
-    ${pending?.error ? `<div class="price-list-inline-error" role="alert">${escapeHtml(pending.error)}</div>` : ''}
+    <span class="price-list-file-name">${pending ? `${escapeHtml(pending.file.name)} · ${bytesLabel(pending.file.size)}` : `Nenhum arquivo selecionado · limite ${bytesLabel(spreadsheetMaxBytes)}`}</span>
+    <button class="btn btn-ghost btn-xs" type="button" data-action="preview" data-id="${list.id}" ${!pending || pending.busy || pending.blocked ? 'disabled' : ''}>${pending?.busy && !preview ? 'Analisando…' : 'Analisar arquivo'}</button>
+    ${pending?.error && !preview ? `<div class="price-list-inline-error" role="alert">${escapeHtml(pending.error)}</div>` : ''}
     ${
       preview
         ? `<div class="price-list-preview ${preview.valid ? 'is-valid' : 'is-invalid'}" data-preview-for="${list.id}">
           <div class="price-list-preview-head"><strong>Prévia da importação</strong><span>${preview.itemCount} ${preview.itemCount === 1 ? 'item válido' : 'itens válidos'}</span></div>
-          <div class="price-list-preview-hash">Hash: ${escapeHtml(preview.fileHash)}</div>
-          ${errors.length ? `<div class="price-list-diagnostics errors"><strong>${errors.length} erro(s)</strong><ul>${errors.map(diagnosticMarkup).join('')}</ul></div>` : ''}
-          ${warnings.length ? `<div class="price-list-diagnostics warnings"><strong>${warnings.length} aviso(s)</strong><ul>${warnings.map(diagnosticMarkup).join('')}</ul></div>` : ''}
+          <section class="price-list-preview-section"><h4>Arquivo e perfil</h4><dl class="price-list-preview-metrics">${metric('Arquivo', preview.fileName)}${metric('Tamanho', bytesLabel(preview.fileSize))}${metric('Formato', preview.format ?? 'Legado')}${metric('Aba', preview.sheetName ?? 'Primeira aba compatível')}${metric('Perfil', profileLabel(preview.profile))}${metric('Hash', preview.fileHash)}</dl></section>
+          <section class="price-list-preview-section"><h4>Produtos e disponibilidade</h4><dl class="price-list-preview-metrics compact">${metric('Linhas lidas', preview.sourceRowCount ?? preview.itemCount)}${metric('Linhas efetivas', preview.effectiveRowCount ?? preview.itemCount)}${metric('Produtos', preview.itemCount)}${metric('Códigos únicos', preview.uniqueCodeCount ?? preview.itemCount)}${metric('Duplicados', preview.duplicateCodeCount ?? 0)}${metric('Novos', preview.productImpact?.newCount ?? 0)}${metric('Existentes', preview.productImpact?.existingCount ?? 0)}</dl></section>
+          <section class="price-list-preview-section"><h4>Preços</h4><dl class="price-list-preview-metrics compact">${metric('Com preço zero (indisponíveis)', preview.zeroPriceCount ?? 0)}${metric('Sem informação técnica', preview.missingTechnicalInformationCount ?? 0)}</dl>${preview.recognizedColumns?.length ? `<p class="price-list-columns"><strong>Colunas reconhecidas:</strong> ${escapeHtml(preview.recognizedColumns.join(', '))}</p>` : ''}${preview.ignoredColumns?.length ? `<p class="price-list-columns"><strong>Ignoradas:</strong> ${escapeHtml(preview.ignoredColumns.join(', '))}</p>` : ''}</section>
+          ${taxSummaryMarkup(preview)}
+          ${imageSummaryMarkup(preview, pending)}
+          ${preview.skippedRowCount ? `<p class="price-list-preview-note"><strong>Linhas que serão ignoradas: ${preview.skippedRowCount}.</strong> A nova versão conterá somente os itens importados. Consulte os motivos nos avisos.</p>` : ''}
+          ${errors.length ? `<section class="price-list-preview-section price-list-diagnostics errors"><h4>Erros impeditivos (${errors.length})</h4><ul>${errors.map(diagnosticMarkup).join('')}</ul></section>` : ''}
+          ${warnings.length ? `<section class="price-list-preview-section price-list-diagnostics warnings"><h4>Avisos (${warnings.length})</h4><ul>${warnings.map(diagnosticMarkup).join('')}</ul></section>` : ''}
+          ${preview.diagnosticsTruncated ? `<p class="price-list-truncated" role="status">Diagnósticos truncados: exibindo ${preview.diagnosticCount ?? errors.length + warnings.length} de ${preview.diagnosticTotal ?? 'mais resultados'}.</p>` : ''}
           <p class="price-list-preview-note">A prévia não altera a versão ativa. Confirme abaixo para importar e ativar esta versão.</p>
-          <button class="btn btn-primary btn-xs" type="button" data-action="confirm-import" data-id="${list.id}" ${!preview.valid || pending?.busy ? 'disabled' : ''}>${pending?.busy ? 'Importando…' : 'Confirmar importação e ativar'}</button>
+          <button class="btn btn-primary btn-xs" type="button" data-action="confirm-import" data-id="${list.id}" aria-describedby="${confirmationStatusId}" ${!preview.valid || pending?.busy ? 'disabled' : ''}>${pending?.busy ? 'Importando…' : 'Confirmar importação e ativar'}</button>
+          <div id="${confirmationStatusId}" class="${!preview.valid || pending?.error ? 'price-list-inline-error' : 'price-list-confirm-status'}" ${!preview.valid || pending?.error ? 'role="alert"' : 'role="status"'}>${
+            pending?.error
+              ? escapeHtml(pending.error)
+              : !preview.valid
+                ? `<strong>Confirmação bloqueada.</strong> ${errors.length} erro(s) impeditivo(s).${errors[0] ? ` Primeiro erro: ${escapeHtml(errors[0].message)}` : ' Revise a prévia antes de tentar novamente.'}`
+                : pending?.busy
+                  ? 'A planilha está sendo importada. Aguarde a conclusão.'
+                  : 'Prévia válida. A confirmação pode ser executada.'
+          }</div>
         </div>`
         : ''
     }
@@ -159,12 +265,12 @@ function cardMarkup(list: PriceListDto): string {
   </article>`;
 }
 
-function structureCell(value: string | null): string {
-  return value === null || value === '' ? '—' : escapeHtml(value);
+function structureCell(value: string | null | undefined): string {
+  return value == null || value === '' ? '—' : escapeHtml(value);
 }
 
-function structureMoney(value: string | null): string {
-  if (value === null || value === '') return '—';
+function structureMoney(value: string | null | undefined): string {
+  if (value == null || value === '') return '—';
   const number = Number(value);
   if (!Number.isFinite(number)) return escapeHtml(value);
   return new Intl.NumberFormat('pt-BR', {
@@ -175,8 +281,8 @@ function structureMoney(value: string | null): string {
   }).format(number);
 }
 
-function structurePercentage(value: string | null): string {
-  if (value === null || value === '') return '—';
+function structurePercentage(value: string | null | undefined): string {
+  if (value == null || value === '') return '—';
   const number = Number(value);
   if (!Number.isFinite(number)) return escapeHtml(value);
   return `${new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 4 }).format(number)}%`;
@@ -233,6 +339,7 @@ async function loadStructure(): Promise<void> {
 
 function openStructure(id: string): void {
   if (!canManage()) return;
+  modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   structureListId = id;
   structurePage = 1;
   structureSearch = '';
@@ -240,6 +347,7 @@ function openStructure(id: string): void {
   element<HTMLElement>('#price-list-structure-title').textContent = 'Estrutura carregada';
   element<HTMLElement>('#price-list-structure-subtitle').textContent = '';
   element<HTMLElement>('#price-list-structure-modal').classList.add('open');
+  element<HTMLButtonElement>('#price-list-structure-close').focus();
   void loadStructure();
 }
 
@@ -247,6 +355,8 @@ function closeStructure(): void {
   structureListId = null;
   structureRequest += 1;
   element<HTMLElement>('#price-list-structure-modal').classList.remove('open');
+  modalReturnFocus?.focus();
+  modalReturnFocus = null;
 }
 
 function sectionMarkup(
@@ -293,6 +403,7 @@ async function load(): Promise<void> {
     ]);
     if (listsResult.status === 'rejected') throw listsResult.reason;
     priceLists = listsResult.value.data.priceLists;
+    spreadsheetMaxBytes = listsResult.value.data.spreadsheetMaxBytes ?? spreadsheetMaxBytes;
     classificationsWarning = '';
     if (classificationsResult.status === 'fulfilled' && classificationsResult.value) {
       customerClasses = classificationsResult.value.data.customerClasses;
@@ -338,6 +449,7 @@ function renderAudience(type: PriceListTypeCode, selected: string[] = []): void 
 }
 
 function openForm(list?: PriceListDto): void {
+  modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   editingId = list?.id ?? null;
   const form = element<HTMLFormElement>('#price-list-form');
   form.reset();
@@ -371,6 +483,8 @@ function closeForm(): void {
   if (element<HTMLFormElement>('#price-list-form').getAttribute('aria-busy') === 'true') return;
   element<HTMLElement>('#price-list-form-modal').classList.remove('open');
   editingId = null;
+  modalReturnFocus?.focus();
+  modalReturnFocus = null;
 }
 
 function setFormError(message: string): void {
@@ -469,7 +583,9 @@ async function previewImport(id: string): Promise<void> {
   delete pending.preview;
   render();
   try {
-    pending.preview = (await previewPriceListImport(id, pending.file)).data.preview;
+    pending.preview = (
+      await previewPriceListImport(id, pending.file, pending.manualImageConflictPolicy)
+    ).data.preview;
   } catch (error) {
     pending.error = errorMessage(error);
   } finally {
@@ -485,9 +601,20 @@ async function confirmImport(id: string): Promise<void> {
   delete pending.error;
   render();
   try {
-    const imported = await confirmPriceListImport(id, pending.file, pending.preview.fileHash);
+    const imported = await confirmPriceListImport(
+      id,
+      pending.file,
+      pending.preview.fileHash,
+      pending.preview.confirmationFingerprint,
+      pending.manualImageConflictPolicy,
+    );
     pendingImports.delete(id);
-    feedback(`Versão v${imported.data.imported.version.version} importada e ativada com sucesso.`);
+    const { version, itemCount, skippedRowCount } = imported.data.imported;
+    feedback(
+      skippedRowCount
+        ? `Versão v${version.version} ativada com ${itemCount} itens. Linhas ignoradas: ${skippedRowCount}.`
+        : `Versão v${version.version} importada e ativada com sucesso.`,
+    );
     await load();
   } catch (error) {
     pending.busy = false;
@@ -497,7 +624,9 @@ async function confirmImport(id: string): Promise<void> {
 }
 
 function handleContentClick(event: MouseEvent): void {
-  const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
+  const button = (event.target as Element).closest<HTMLButtonElement>(
+    '#price-lists-content button[data-action]',
+  );
   if (!button || button.disabled) return;
   const id = button.dataset.id;
   if (!id) return;
@@ -515,8 +644,31 @@ function handleFileChange(event: Event): void {
   const id = input?.dataset.listFile;
   const file = input?.files?.[0];
   if (!id) return;
-  if (file) pendingImports.set(id, { file });
-  else pendingImports.delete(id);
+  if (file) {
+    const error = !/\.(xls|xlsx|ods)$/i.test(file.name)
+      ? 'Selecione um arquivo .xls, .xlsx ou .ods.'
+      : file.size > spreadsheetMaxBytes
+        ? `A planilha deve ter no máximo ${bytesLabel(spreadsheetMaxBytes)}.`
+        : undefined;
+    pendingImports.set(id, {
+      file,
+      manualImageConflictPolicy: 'KEEP_CURRENT',
+      ...(error ? { error } : {}),
+      ...(error ? { blocked: true } : {}),
+    });
+  } else pendingImports.delete(id);
+  render();
+}
+
+function handleImportOptionChange(event: Event): void {
+  const input = (event.target as Element).closest<HTMLInputElement>('input[name^="image-policy-"]');
+  if (!input) return;
+  const id = input.name.replace('image-policy-', '');
+  const pending = pendingImports.get(id);
+  if (!pending || pending.busy) return;
+  pending.manualImageConflictPolicy = input.value as ManualImageConflictPolicy;
+  delete pending.preview;
+  pending.error = 'A política de imagens mudou. Analise o arquivo novamente antes de confirmar.';
   render();
 }
 
@@ -531,8 +683,9 @@ export function initializePriceListsPage(): void {
   initialized = true;
   element<HTMLButtonElement>('#price-lists-refresh').addEventListener('click', () => void load());
   element<HTMLButtonElement>('#price-lists-add').addEventListener('click', () => openForm());
-  element<HTMLElement>('#price-lists-content').addEventListener('click', handleContentClick);
+  document.addEventListener('click', handleContentClick);
   element<HTMLElement>('#price-lists-content').addEventListener('change', handleFileChange);
+  element<HTMLElement>('#price-lists-content').addEventListener('change', handleImportOptionChange);
   element<HTMLSelectElement>('#price-list-type').addEventListener('change', (event) =>
     renderAudience((event.target as HTMLSelectElement).value as PriceListTypeCode),
   );
@@ -563,5 +716,13 @@ export function initializePriceListsPage(): void {
   element<HTMLButtonElement>('#price-list-structure-next').addEventListener('click', () => {
     structurePage += 1;
     void loadStructure();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (element<HTMLElement>('#price-list-structure-modal').classList.contains('open')) {
+      closeStructure();
+    } else if (element<HTMLElement>('#price-list-form-modal').classList.contains('open')) {
+      closeForm();
+    }
   });
 }

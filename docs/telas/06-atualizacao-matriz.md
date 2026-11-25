@@ -33,6 +33,11 @@ tela separa listas de componentes de kit e listas de produtos avulsos.
 - `POST /api/v1/price-lists/:id/import/preview`
 - `POST /api/v1/price-lists/:id/import/confirm`
 
+A prévia devolve `confirmationFingerprint`, calculado com o hash do arquivo, perfil detectado,
+política fiscal completa, política/resultado de imagens e estado da definição da lista. A interface
+o reenvia no cabeçalho `x-preview-fingerprint`; a confirmação reprocessa o arquivo e recusa contexto
+divergente, lista desativada/alterada ou foto concorrente.
+
 Consultas aceitam `matrix.view` ou `matrix.manage`; mutações exigem `matrix.manage`. Toda mutação é
 auditada. A API legada `/api/v1/matrices` foi removida porque limitava a administração aos três
 perfis iniciais e duplicava o fluxo atual.
@@ -49,6 +54,13 @@ perfis iniciais e duplicava o fluxo atual.
 - Faixas são opcionais, inclusivas e podem ter limite superior aberto.
 - Importação duplicada na mesma lista é rejeitada.
 - Erro ou aviso de prévia não altera a versão ativa.
+- A confirmação prepara e revalida as imagens antes da transação. Versão, arquivo original, itens,
+  informação técnica, disponibilidade, componentes fiscais, ativos novos, imagens históricas,
+  sincronização de produtos, ativação e auditoria são confirmados ou revertidos juntos.
+- Foto manual divergente é preservada; ausência de foto na fonte não remove a foto atual. Ativos com
+  o mesmo hash são reutilizados e a imagem da versão permanece vinculada ao item importado.
+- O resumo de sucesso informa itens, indisponíveis, componentes fiscais e imagens criadas,
+  reutilizadas, preservadas ou incompatíveis, sem registrar preços ou binários na auditoria.
 
 As tabelas antigas continuam temporariamente para leitura histórica, rollback e escrita dupla das
 listas migradas. Elas não definem as opções exibidas pela interface.
@@ -68,3 +80,17 @@ listas migradas. Elas não definem as opções exibidas pela interface.
 
 Recálculo em massa de todos os kits, fila de processamento e remoção física das tabelas históricas
 continuam fora deste recorte.
+
+## Operação segura do novo catálogo
+
+- O seletor e a API aceitam `.xls`, `.xlsx` e `.ods` até `SPREADSHEET_MAX_BYTES` (30 MiB por
+  padrão). Extensão não substitui a validação do conteúdo.
+- O perfil comercial é reconhecido pelos cabeçalhos e pela estrutura, nunca pelo nome da aba ou do
+  arquivo.
+- Preço zero e informação técnica/imagem ausente são avisos; duplicidade, divergência, limite e
+  hash/fingerprint diferente são impeditivos.
+- Fotos manuais divergentes permanecem por padrão. A substituição exige escolha explícita de quem
+  possui `matrix.manage` e uma nova prévia.
+- Somente as três cópias corrigidas de revenda estão autorizadas nesta entrega. Elas preservam a
+  primeira ocorrência `702182` (`1/8 MPT`) e usam a política fiscal aprovada em 2026-11-21.
+  `Frotistas.ods` e `Implementador.ods` permanecem fora do escopo até receberem faixas válidas.

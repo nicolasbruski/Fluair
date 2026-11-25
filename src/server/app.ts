@@ -7,6 +7,7 @@ import type { Logger } from 'pino';
 import { pinoHttp } from 'pino-http';
 
 import type { AppConfig } from './config/env.js';
+import { spreadsheetMaxBytes } from './config/env.js';
 import { AppError } from './errors/app-error.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 import { createOriginGuard } from './middleware/origin-guard.js';
@@ -143,7 +144,10 @@ export function createApp({
   app.use('/api/v1/auth', createAuthRouter(authService, config));
   if (catalogService) app.use('/api/v1/catalog', createCatalogRouter(authService, catalogService));
   if (customersService) {
-    app.use('/api/v1/customers', createCustomersRouter(authService, customersService));
+    app.use(
+      '/api/v1/customers',
+      createCustomersRouter(authService, customersService, spreadsheetMaxBytes(config)),
+    );
     app.use('/api/v1/commissions', createCommissionsRouter(authService, customersService));
   }
   if (usersService) app.use('/api/v1/users', createUsersRouter(authService, usersService));
@@ -157,10 +161,18 @@ export function createApp({
   if (priceListsService)
     app.use(
       '/api/v1/price-lists',
-      createPriceListsRouter(authService, priceListsService, standaloneProductsService),
+      createPriceListsRouter(
+        authService,
+        priceListsService,
+        standaloneProductsService,
+        spreadsheetMaxBytes(config),
+      ),
     );
   if (calculationsService) {
-    app.use('/api/v1/calculations', createCalculationsRouter(authService, calculationsService));
+    app.use(
+      '/api/v1/calculations',
+      createCalculationsRouter(authService, calculationsService, spreadsheetMaxBytes(config)),
+    );
   }
   if (mediaService) app.use('/api/v1/media', createMediaRouter(authService, mediaService));
   app.use('/api/v1', notFound());

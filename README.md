@@ -7,7 +7,7 @@ permissões. A fonte HTML continua
 como referência visual, mas sua transformação remove dados e comportamentos demonstrativos das
 áreas migradas antes de gerar o bundle.
 
-Clientes possuem classe e segmento normalizados. Listas `KIT_COMPONENT` e
+Clientes possuem documento único CPF/CNPJ, classe e segmento normalizados. Listas `KIT_COMPONENT` e
 `STANDALONE_PRODUCT` compartilham versionamento, importação com prévia e administração dinâmica. O
 cálculo de kits e a cotação do carrinho são refeitos no backend com aritmética decimal. Pedidos
 confirmados são numerados e persistidos com snapshots imutáveis; o envio por e-mail ocorre por uma
@@ -78,14 +78,34 @@ ativo não pode ser desativado nem rebaixado. Todas as alterações são registr
 
 - `GET /api/v1/customers` — lista clientes com busca, filtros, situação e paginação;
 - `GET /api/v1/customers/export` — retorna a seleção completa para exportação;
+- `GET /api/v1/customers/classifications` — lista classes e segmentos ativos;
 - `POST /api/v1/customers` — cria um cliente;
+- `POST /api/v1/customers/import/preview` — analisa uma planilha sem escrever no banco;
+- `POST /api/v1/customers/import/confirm` — reprocessa e confirma atomicamente a planilha;
 - `PATCH /api/v1/customers/:id` — altera os dados cadastrais;
 - `POST /api/v1/customers/:id/deactivate` — desativa sem apagar o histórico;
 - `POST /api/v1/customers/:id/activate` — reativa o cadastro.
 
-A consulta exige `customer.view` ou `customer.manage`; alterações exigem `customer.manage`. Código,
-razão social, segmento, vendedor, representante e situação ficam no banco. Criação, edição e mudança
-de situação geram eventos em `audit_logs`. A exportação da tela gera CSV UTF-8 compatível com Excel.
+A consulta exige `customer.view` ou `customer.manage`; alterações exigem `customer.manage`. O documento
+`taxId` aceita CPF com 11 dígitos e CNPJ numérico ou alfanumérico com 14 posições, com ou sem a
+máscara usual. Código, razão social, CPF/CNPJ, segmento, vendedor, representante e situação ficam no
+banco. Criação, edição e mudança de situação geram eventos em `audit_logs`. A exportação da tela
+gera CSV UTF-8 compatível com Excel.
+
+### Importação de clientes
+
+Somente administradores podem importar. A tela aceita `.xlsx` e `.xls` dentro do limite único
+configurado por `SPREADSHEET_MAX_BYTES` (30 MiB por padrão), procura a aba
+`Clientes` (ou usa a primeira aba não vazia com aviso) e reconhece as colunas Código, Razão Social,
+CPF/CNPJ, Cidade, UF, Classe e Segmento independentemente da ordem. Gere e revise a prévia antes de
+confirmar: ela não escreve no banco. A confirmação deve reutilizar o mesmo arquivo e o hash da
+prévia; ela reprocessa o conteúdo e grava clientes e auditoria em uma única transação.
+
+O código comercial é a chave de conciliação. A última ocorrência de um código repetido vence com
+aviso, documentos repetidos são permitidos com aviso e classe/segmento vazios resultam em cliente
+não classificado. Vendedor, representante, notas, situação e vínculos existentes são preservados.
+Reimportar o mesmo arquivo é idempotente. A planilha original não é armazenada e a importação nunca
+é executada por build, migration, seed ou inicialização.
 
 ## Listas, cálculos e pedidos
 
@@ -111,7 +131,9 @@ de situação geram eventos em `audit_logs`. A exportação da tela gera CSV UTF
 - `GET /api/v1/order-price-approvals/admin/count` e `GET /api/v1/order-price-approvals/admin` — alimentam o badge e a fila administrativa;
 - `GET /api/v1/order-price-approvals/admin/:id`, `POST .../:id/approve` e `POST .../:id/reject` — detalham e decidem a solicitação com controle concorrente.
 
-Os uploads usam corpo binário com limite de 10 MB. Arquivo, hash e linhas normalizadas ficam
+Os uploads de planilha usam o limite configurado por `SPREADSHEET_MAX_BYTES` (30 MiB por padrão).
+Listas de preço aceitam `.xls`, `.xlsx` e `.ods`; o conteúdo real deve corresponder à extensão e
+ODS passa por limites de expansão e caminhos antes do parser. Arquivo, hash e linhas normalizadas ficam
 persistidos em versões imutáveis. A administração usa `matrix.view`/`matrix.manage`; o cálculo usa
 `calculation.create`; catálogo e cotação exigem `order.access` e `price.view`. Preço negociado
 divergente exige `price.override`, e a fila/decisão administrativa exige
@@ -119,6 +141,16 @@ divergente exige `price.override`, e a fila/decisão administrativa exige
 item da versão, enquanto `products` guarda somente a identidade conhecida mais recente. A API
 legada `/api/v1/matrices`, limitada aos três perfis iniciais, foi removida; tabelas e escritas duplas
 históricas permanecem temporariamente para compatibilidade e rollback.
+
+O catálogo comercial ODS é detectado pelo conteúdo. A prévia apresenta produtos, disponibilidade,
+tributos, imagens, erros e avisos sem escrever no banco. Código duplicado ou divergência fiscal
+bloqueiam a confirmação; preço zero é preservado como indisponível. Para o perfil aprovado, IPI usa
+o valor unitário da fonte, enquanto ICMS de 12% e PIS/COFINS combinado de 9,25% são recalculados
+sobre o preço negociado; os três componentes são aditivos, selecionados por padrão e arredondados
+por unidade para duas casas. A confirmação
+reprocessa o mesmo arquivo, valida hash/fingerprint e persiste versão, itens, componentes, imagens,
+produtos, ativação e auditoria em uma transação. Consulte
+[`docs/quality-gate-importacao-listas.md`](docs/quality-gate-importacao-listas.md) antes de publicar.
 
 ### Aprovação de preço abaixo do mínimo
 

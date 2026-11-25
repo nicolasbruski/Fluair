@@ -112,6 +112,13 @@ coincidem.
 ### 5.2 Clientes
 
 - O cadastro de clientes reais está persistido no MySQL e disponível na rota `/clientes`.
+- O documento é um único `taxId` exibido como CPF/CNPJ; aceita CPF, CNPJ numérico e CNPJ
+  alfanumérico, sem unicidade por documento.
+- Administradores podem gerar prévia e confirmar manualmente planilhas `.xlsx`/`.xls`. O código
+  comercial concilia a importação, que é atômica, auditada, idempotente e preserva vendedor,
+  representante, notas, situação e vínculos.
+- A planilha de clientes não é armazenada e jamais deve ser importada durante build, migration,
+  seed ou startup.
 - A base inicial possui 1.507 registros migrados de `INIT_DB` do sistema de comissões.
 - Código e razão social são obrigatórios; segmento, vendedor e representante permanecem opcionais.
 - Na tela de Pedidos, administradores podem pré-cadastrar um cliente informando somente razão
@@ -128,6 +135,12 @@ coincidem.
 - Listas `STANDALONE_PRODUCT` autorizam segmentos e oferecem preço-base com alíquotas versionadas de PIS, Cofins, ICMS e IPI.
 - Códigos, públicos, faixas e versões vêm do banco; não criar enums por lista no código.
 - Perfis e matrizes antigas permanecem apenas para histórico, rollback e escrita dupla temporária.
+- Uploads de lista aceitam `.xls`, `.xlsx` e `.ods` dentro de `SPREADSHEET_MAX_BYTES`; extensão,
+  assinatura e limites do contêiner são validados no backend.
+- O catálogo comercial é detectado pelo conteúdo e preserva informação técnica, disponibilidade,
+  imagem histórica e componentes fiscais normalizados. A política aprovada mantém IPI pelo valor
+  unitário da fonte e recalcula ICMS/PIS_COFINS sobre o preço negociado; os três são aditivos,
+  selecionados por padrão e arredondados por componente/unidade para duas casas.
 
 ### 5.4 Pedidos
 
@@ -856,7 +869,7 @@ Não decidir silenciosamente:
 - recálculo usando composição salva ou exigindo nova folha Korp;
 - permissão para visualizar tabela mínima e normal separadamente;
 - itens que podem ser vendidos separadamente;
-- necessidade futura de CPF/CNPJ, endereço e contatos adicionais de clientes;
+- necessidade futura de endereço e contatos adicionais de clientes;
 - webhook e observação de entrega/bounce (a primeira versão termina em `ACCEPTED`/`FAILED`);
 - retenção do arquivo Excel original.
 

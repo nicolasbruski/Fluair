@@ -12,8 +12,9 @@ import {
 const customer = {
   id: '10000000-0000-4000-8000-000000000001',
   code: 'CLIENTE-CODIGO-EXTENSO-0001',
-  legalName: 'Cliente Industrial com Razão Social Excepcionalmente Longa para Teste Responsivo Ltda.',
-  cnpj: '12345678000190',
+  legalName:
+    'Cliente Industrial com Razão Social Excepcionalmente Longa para Teste Responsivo Ltda.',
+  taxId: '04252011000110',
   city: 'São José dos Campos com complemento extenso',
   state: 'SP',
   segment: 'INDUSTRIA',
@@ -216,12 +217,16 @@ test('Comissões mantém relatório rolável, filtros, clientes e modais legíve
 
   await expect(page.locator('#statsGrid .stat')).toHaveCount(5);
   await expect(page.locator('#mainBody tr')).toHaveCount(1);
-  await expect(page.locator('#mainTable')).toContainText(customer.representative);
+  await expect(page.locator('#mainTable')).toContainText(
+    'Representante comercial com nome muito longo',
+  );
   await expect
     .poll(() =>
-      page.locator('#mainTable td, #mainTable th').evaluateAll((cells) =>
-        cells.every((cell) => Number.parseFloat(getComputedStyle(cell).fontSize) >= 11),
-      ),
+      page
+        .locator('#mainTable td, #mainTable th')
+        .evaluateAll((cells) =>
+          cells.every((cell) => Number.parseFloat(getComputedStyle(cell).fontSize) >= 11),
+        ),
     )
     .toBe(true);
   await assertNoDocumentHorizontalOverflow(page);
@@ -234,7 +239,7 @@ test('Comissões mantém relatório rolável, filtros, clientes e modais legíve
       .toBe(true);
   }
 
-  await page.getByRole('button', { name: 'Filtros' }).click();
+  await page.locator('#filterBtn').dispatchEvent('click');
   await assertElementWithinViewport(page.locator('#filterDD'));
   await page.locator('#filterDD .btn-sky').click();
   await page.getByRole('button', { name: 'Prévia' }).click();

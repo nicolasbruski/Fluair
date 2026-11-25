@@ -22,6 +22,10 @@ import type {
   OrderAppliedTaxes,
   OrderTaxBreakdown,
 } from '../../../shared/orders.js';
+import type {
+  PriceListTaxComponentSnapshot,
+  TaxComponentCode,
+} from '../../../shared/tax-components.js';
 import type { AuthenticatedUser } from '../../../shared/auth.js';
 import { ROLE_CODES } from '../../../shared/auth.js';
 import type { OrderPriceViolation } from '../../../shared/order-price-approvals.js';
@@ -55,12 +59,13 @@ import {
   type StoredOrderDraft,
 } from './order-drafts.repository.js';
 import { orderDraftPayloadSchema } from './orders.schemas.js';
+import { calculateOrderTaxes } from './order-tax-calculator.js';
 
 type OrderCustomer = {
   id: string;
   code: string;
   legalName: string;
-  cnpj: string | null;
+  taxId: string | null;
   city: string | null;
   state: string | null;
   customerClass: { id: string; code: string; name: string; active: boolean } | null;
@@ -165,35 +170,90 @@ function stableJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function orderTaxBreakdown(
-  baseUnitPrice: Prisma.Decimal,
-  applied: OrderAppliedTaxes,
+function legacyTaxComponents(
   rates: Record<keyof OrderAppliedTaxes, Prisma.Decimal>,
-): { taxes: OrderTaxBreakdown; total: Prisma.Decimal; finalUnitPrice: Prisma.Decimal } {
-  const tax = (code: keyof OrderAppliedTaxes) => {
-    const unitAmount = applied[code]
-      ? baseUnitPrice.mul(rates[code]).div(100).toDecimalPlaces(4)
-      : new Prisma.Decimal(0);
+  ipiIncluded = false,
+): PriceListTaxComponentSnapshot[] {
+  return (['PIS', 'COFINS', 'ICMS', 'IPI'] as const).map((code, index) => ({
+    code,
+    calculationMode: code === 'IPI' && ipiIncluded ? 'INCLUDED_IN_PRICE' : 'RATE_ON_UNIT_PRICE',
+    rate: rates[code.toLowerCase() as keyof OrderAppliedTaxes].toFixed(8),
+    sourceUnitAmount: null,
+    sourceTaxBase: null,
+    includedInPrice: code === 'IPI' && ipiIncluded,
+    sourceLabel: code,
+    sourceColumn: null,
+    displayOrder: index + 1,
+  }));
+}
+
+function componentSnapshot(component: {
+  code: string;
+  calculationMode: string;
+  rate: Prisma.Decimal | null;
+  sourceUnitAmount: Prisma.Decimal | null;
+  sourceTaxBase: Prisma.Decimal | null;
+  includedInPrice: boolean;
+  sourceLabel: string | null;
+  sourceColumn: number | null;
+  displayOrder: number;
+}): PriceListTaxComponentSnapshot {
+  return {
+    code: component.code as TaxComponentCode,
+    calculationMode: component.calculationMode as PriceListTaxComponentSnapshot['calculationMode'],
+    rate: component.rate?.toFixed(8) ?? null,
+    sourceUnitAmount: component.sourceUnitAmount?.toFixed(8) ?? null,
+    sourceTaxBase: component.sourceTaxBase?.toFixed(8) ?? null,
+    includedInPrice: component.includedInPrice,
+    sourceLabel: component.sourceLabel,
+    sourceColumn: component.sourceColumn,
+    displayOrder: component.displayOrder,
+  };
+}
+
+function selectedCodes(
+  components: readonly PriceListTaxComponentSnapshot[],
+  explicit: readonly TaxComponentCode[] | undefined,
+  legacy: OrderAppliedTaxes | undefined,
+): TaxComponentCode[] | undefined {
+  if (explicit) return [...explicit];
+  if (!legacy) return undefined;
+  return components
+    .filter((component) => {
+      if (component.code === 'PIS_COFINS') return legacy.pis || legacy.cofins;
+      return legacy[component.code.toLowerCase() as keyof OrderAppliedTaxes];
+    })
+    .map(({ code }) => code);
+}
+
+function orderTaxBreakdown(input: {
+  referenceUnitPrice: Prisma.Decimal;
+  negotiatedUnitPrice: Prisma.Decimal;
+  components: readonly PriceListTaxComponentSnapshot[];
+  selectedCodes?: readonly TaxComponentCode[];
+}): { taxes: OrderTaxBreakdown; finalUnitPrice: Prisma.Decimal } {
+  const calculated = calculateOrderTaxes(input);
+  const byCode = new Map(calculated.components.map((component) => [component.code, component]));
+  const legacy = (code: 'PIS' | 'COFINS' | 'ICMS' | 'IPI') => {
+    const component = byCode.get(code);
     return {
-      selected: applied[code],
-      rate: rates[code].toFixed(4),
-      unitAmount: unitAmount.toFixed(4),
+      selected: component?.selected ?? false,
+      rate: component?.rate ? new Prisma.Decimal(component.rate).toFixed(4) : '0.0000',
+      unitAmount: component?.unitAmount
+        ? new Prisma.Decimal(component.unitAmount).toFixed(4)
+        : '0.0000',
     };
   };
-  const taxes = {
-    pis: tax('pis'),
-    cofins: tax('cofins'),
-    icms: tax('icms'),
-    ipi: tax('ipi'),
-  };
-  const total = Object.values(taxes).reduce(
-    (sum, item) => sum.add(item.unitAmount),
-    new Prisma.Decimal(0),
-  );
   return {
-    taxes: { ...taxes, totalUnitAmount: total.toFixed(4) },
-    total,
-    finalUnitPrice: baseUnitPrice.add(total),
+    taxes: {
+      pis: legacy('PIS'),
+      cofins: legacy('COFINS'),
+      icms: legacy('ICMS'),
+      ipi: legacy('IPI'),
+      totalUnitAmount: new Prisma.Decimal(calculated.totalTaxUnitAmount).toFixed(4),
+      components: calculated.components,
+    },
+    finalUnitPrice: new Prisma.Decimal(calculated.finalUnitPrice),
   };
 }
 
@@ -363,7 +423,7 @@ export class OrdersService {
         id: true,
         code: true,
         legalName: true,
-        cnpj: true,
+        taxId: true,
         city: true,
         state: true,
         customerClass: { select: { id: true, code: true, name: true, active: true } },
@@ -394,6 +454,7 @@ export class OrdersService {
           negotiatedUnitPrice: line.negotiatedUnitPrice,
           finalUnitPrice: line.finalUnitPrice,
           taxes: line.taxes,
+          taxComponents: line.taxes.components,
         })),
         total: data.total,
         recipients: data.recipients,
@@ -871,16 +932,22 @@ export class OrdersService {
     const search = query.search.trim();
     const productWhere: Prisma.PriceListItemWhereInput = {
       priceListVersionId: { in: versionIds },
-      ...(search
-        ? {
-            OR: [
-              { productCode: { contains: search } },
-              { description: { contains: search } },
-              { reference: { contains: search } },
-              { priceListVersion: { priceList: { name: { contains: search } } } },
-            ],
-          }
-        : {}),
+      unitPrice: { gt: 0 },
+      AND: [
+        { OR: [{ commerciallyAvailable: true }, { commerciallyAvailable: null }] },
+        ...(search
+          ? [
+              {
+                OR: [
+                  { productCode: { contains: search } },
+                  { description: { contains: search } },
+                  { reference: { contains: search } },
+                  { priceListVersion: { priceList: { name: { contains: search } } } },
+                ],
+              } satisfies Prisma.PriceListItemWhereInput,
+            ]
+          : []),
+      ],
     };
     const kitAudience: Prisma.CalculationVersionWhereInput = customer
       ? customerClassId
@@ -940,11 +1007,13 @@ export class OrdersService {
           description: true,
           reference: true,
           unitPrice: true,
+          commerciallyAvailable: true,
           pisRate: true,
           cofinsRate: true,
           ipiRate: true,
           ipiIncluded: true,
           icmsRate: true,
+          taxComponents: { orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }] },
           priceListVersionId: true,
           priceListVersion: { select: { version: true } },
         },
@@ -984,7 +1053,12 @@ export class OrdersService {
         },
       }),
     ]);
-    const validProducts = products.filter((item) => item.unitPrice && item.ipiRate);
+    const validProducts = products.filter(
+      (item) =>
+        item.commerciallyAvailable !== false &&
+        item.unitPrice?.greaterThan(0) &&
+        ((item.taxComponents?.length ?? 0) > 0 || item.ipiRate),
+    );
     type ValidProduct = (typeof validProducts)[number];
     const productsByCode = new Map<string, ValidProduct[]>();
     for (const item of validProducts) {
@@ -1050,6 +1124,7 @@ export class OrdersService {
                 cofinsRate: offer.cofinsRate?.toString() ?? '0',
                 ipiRate: offer.ipiRate!.toString(),
                 icmsRate: offer.icmsRate.toString(),
+                taxComponents: (offer.taxComponents ?? []).map(componentSnapshot),
               };
             }),
             pisRate: item.pisRate?.toString() ?? '0',
@@ -1057,6 +1132,7 @@ export class OrdersService {
             ipiRate: item.ipiRate!.toString(),
             ipiIncluded: item.ipiIncluded ?? false,
             icmsRate: item.icmsRate.toString(),
+            taxComponents: (item.taxComponents ?? []).map(componentSnapshot),
             priceListVersionId: item.priceListVersionId,
             priceListVersion: item.priceListVersion.version,
             priceList: { id: list.id, code: list.code, name: list.name },
@@ -1221,6 +1297,7 @@ export class OrdersService {
           description: true,
           reference: true,
           unitPrice: true,
+          commerciallyAvailable: true,
           ipiRate: true,
           ipiIncluded: true,
         },
@@ -1412,11 +1489,13 @@ export class OrdersService {
           description: true,
           reference: true,
           unitPrice: true,
+          commerciallyAvailable: true,
           pisRate: true,
           cofinsRate: true,
           ipiRate: true,
           ipiIncluded: true,
           icmsRate: true,
+          taxComponents: { orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }] },
           priceListVersionId: true,
           priceListVersion: {
             select: {
@@ -1503,7 +1582,12 @@ export class OrdersService {
     const unavailable: string[] = [];
     for (const line of productLines) {
       const product = productByKey.get(`${line.priceListVersionId}:${line.productCode}`);
-      if (!product?.unitPrice || !product.ipiRate) {
+      if (
+        !product?.unitPrice ||
+        !product.unitPrice.greaterThan(0) ||
+        product.commerciallyAvailable === false ||
+        (!product.ipiRate && product.taxComponents.length === 0)
+      ) {
         unavailable.push(`Produto ${line.productCode} ausente ou incompatível com o cliente.`);
         continue;
       }
@@ -1558,14 +1642,23 @@ export class OrdersService {
           icms: product.icmsRate,
           ipi: product.ipiRate!,
         };
-        const appliedTaxes = line.appliedTaxes ?? {
-          pis: true,
-          cofins: true,
-          icms: true,
-          ipi: true,
-        };
-        const calculated = orderTaxBreakdown(negotiatedUnitPrice, appliedTaxes, rates);
-        const referenceCalculated = orderTaxBreakdown(referenceUnitPrice, appliedTaxes, rates);
+        const hasNormalizedComponents = (product.taxComponents?.length ?? 0) > 0;
+        const components = hasNormalizedComponents
+          ? product.taxComponents.map(componentSnapshot)
+          : legacyTaxComponents(rates);
+        const selected = selectedCodes(components, line.selectedTaxCodes, line.appliedTaxes);
+        const calculated = orderTaxBreakdown({
+          referenceUnitPrice,
+          negotiatedUnitPrice,
+          components,
+          ...(selected ? { selectedCodes: selected } : {}),
+        });
+        const referenceCalculated = orderTaxBreakdown({
+          referenceUnitPrice,
+          negotiatedUnitPrice: referenceUnitPrice,
+          components,
+          ...(selected ? { selectedCodes: selected } : {}),
+        });
         const subtotal = calculated.finalUnitPrice.mul(line.quantity);
         total = total.add(subtotal);
         referenceTotal = referenceTotal.add(referenceCalculated.finalUnitPrice.mul(line.quantity));
@@ -1595,8 +1688,8 @@ export class OrdersService {
           subtotal: subtotal.toFixed(4),
           pisRate: product.pisRate?.toFixed(4) ?? '0.0000',
           cofinsRate: product.cofinsRate?.toFixed(4) ?? '0.0000',
-          ipiRate: product.ipiRate!.toFixed(4),
-          ipiIncluded: false,
+          ipiRate: product.ipiRate?.toFixed(4) ?? '0.0000',
+          ipiIncluded: hasNormalizedComponents ? (product.ipiIncluded ?? false) : false,
           icmsRate: product.icmsRate.toFixed(4),
           priceListVersion: {
             id: product.priceListVersion.id,
@@ -1630,14 +1723,20 @@ export class OrdersService {
         );
       }
       const rates = versionTaxes(kit.priceListVersion);
-      const appliedTaxes = line.appliedTaxes ?? {
-        pis: true,
-        cofins: true,
-        icms: true,
-        ipi: true,
-      };
-      const calculated = orderTaxBreakdown(negotiatedUnitPrice, appliedTaxes, rates);
-      const referenceCalculated = orderTaxBreakdown(referenceUnitPrice, appliedTaxes, rates);
+      const components = legacyTaxComponents(rates);
+      const selected = selectedCodes(components, line.selectedTaxCodes, line.appliedTaxes);
+      const calculated = orderTaxBreakdown({
+        referenceUnitPrice,
+        negotiatedUnitPrice,
+        components,
+        ...(selected ? { selectedCodes: selected } : {}),
+      });
+      const referenceCalculated = orderTaxBreakdown({
+        referenceUnitPrice,
+        negotiatedUnitPrice: referenceUnitPrice,
+        components,
+        ...(selected ? { selectedCodes: selected } : {}),
+      });
       const subtotal = calculated.finalUnitPrice.mul(line.quantity);
       total = total.add(subtotal);
       referenceTotal = referenceTotal.add(referenceCalculated.finalUnitPrice.mul(line.quantity));
@@ -2162,7 +2261,7 @@ export class OrdersService {
         id: customer.id,
         code: customer.code,
         legalName: customer.legalName,
-        taxId: customer.cnpj,
+        taxId: customer.taxId,
         city: customer.city,
         state: customer.state,
         customerClass: customer.customerClass?.active
@@ -2208,6 +2307,7 @@ export class OrdersService {
         negotiatedUnitPrice: line.negotiatedUnitPrice,
         finalUnitPrice: line.finalUnitPrice,
         taxes: line.taxes,
+        ...(line.taxes.components ? { taxComponents: line.taxes.components } : {}),
         minimumReferencePrice: line.minimumReferencePrice,
         normalReferencePrice: line.normalReferencePrice,
         pisRate: line.pisRate,

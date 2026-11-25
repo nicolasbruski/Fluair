@@ -25,8 +25,8 @@ describe('versionamento geral e migração histórica das listas', () => {
       'UNIQUE INDEX `price_list_items_price_list_version_id_product_code_key`',
     );
     expect(schema).toContain('model PriceListVersion');
-    expect(schema).toContain('description        String?');
-    expect(schema).toContain('unitPrice          Decimal?');
+    expect(schema).toMatch(/description\s+String\?/);
+    expect(schema).toMatch(/unitPrice\s+Decimal\?/);
   });
 
   it('copia UUIDs e fotografias e mantém todo o legado', async () => {

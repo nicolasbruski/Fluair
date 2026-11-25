@@ -75,6 +75,7 @@ export class PrismaOrdersRepository implements OrdersRepository {
     return this.prisma.$transaction(async (transaction) => {
       const orderId = this.dependencies.idGenerator();
       const deliveryId = this.dependencies.idGenerator();
+      const itemIds = input.items.map(() => this.dependencies.idGenerator());
       if (input.priceApproval) {
         const reserved = await transaction.orderPriceApprovalRequest.updateMany({
           where: {
@@ -129,7 +130,7 @@ export class PrismaOrdersRepository implements OrdersRepository {
           items: {
             createMany: {
               data: input.items.map((item, index) => ({
-                id: this.dependencies.idGenerator(),
+                id: itemIds[index]!,
                 lineNumber: index + 1,
                 kind: item.kind,
                 sourceProductId: item.sourceProductId,
@@ -174,6 +175,26 @@ export class PrismaOrdersRepository implements OrdersRepository {
           },
         },
       });
+
+      const taxComponents = input.items.flatMap((item, index) =>
+        (item.taxComponents ?? item.taxes?.components ?? []).map((component) => ({
+          id: this.dependencies.idGenerator(),
+          orderItemId: itemIds[index]!,
+          code: component.code,
+          calculationMode: component.calculationMode,
+          selected: component.selected,
+          rate: component.rate === null ? null : decimal(component.rate),
+          sourceUnitAmount:
+            component.sourceUnitAmount === null ? null : decimal(component.sourceUnitAmount),
+          taxBase: component.taxBase === null ? null : decimal(component.taxBase),
+          unitAmount: decimal(component.unitAmount),
+          includedInPrice: component.includedInPrice,
+          displayOrder: component.displayOrder,
+        })),
+      );
+      if (taxComponents.length) {
+        await transaction.orderItemTaxComponent.createMany({ data: taxComponents });
+      }
 
       await transaction.orderEmailDelivery.create({
         data: {
@@ -312,7 +333,12 @@ export class PrismaOrdersRepository implements OrdersRepository {
     const order = await this.prisma.order.findUnique({
       where: { id },
       include: {
-        items: { orderBy: { lineNumber: 'asc' } },
+        items: {
+          orderBy: { lineNumber: 'asc' },
+          include: {
+            taxComponents: { orderBy: [{ displayOrder: 'asc' }, { code: 'asc' }] },
+          },
+        },
         emailDeliveries: { orderBy: { createdAt: 'asc' } },
         priceApprovalRequest: {
           select: {
@@ -421,6 +447,25 @@ export class PrismaOrdersRepository implements OrdersRepository {
                   totalUnitAmount: item.totalTaxUnitAmount.toFixed(4),
                 }
               : null,
+          ...((item.taxComponents?.length ?? 0) > 0
+            ? {
+                taxComponents: item.taxComponents.map((component) => ({
+                  code: component.code as NonNullable<
+                    OrderItemSnapshot['taxComponents']
+                  >[number]['code'],
+                  calculationMode: component.calculationMode as NonNullable<
+                    OrderItemSnapshot['taxComponents']
+                  >[number]['calculationMode'],
+                  selected: component.selected,
+                  rate: component.rate?.toFixed(8) ?? null,
+                  sourceUnitAmount: component.sourceUnitAmount?.toFixed(8) ?? null,
+                  taxBase: component.taxBase?.toFixed(8) ?? null,
+                  unitAmount: component.unitAmount.toFixed(8),
+                  includedInPrice: component.includedInPrice,
+                  displayOrder: component.displayOrder,
+                })),
+              }
+            : {}),
           pisRate: item.pisRate?.toFixed(4) ?? null,
           cofinsRate: item.cofinsRate?.toFixed(4) ?? null,
           ipiRate: item.ipiRate?.toFixed(4) ?? null,

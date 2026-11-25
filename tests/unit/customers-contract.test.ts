@@ -26,7 +26,7 @@ describe('contrato compartilhado de clientes', () => {
   });
 
   it('distingue classe e segmento normalizado na resposta', () => {
-    expectTypeOf<Customer['cnpj']>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<Customer['taxId']>().toEqualTypeOf<string | null>();
     expectTypeOf<Customer['city']>().toEqualTypeOf<string | null | undefined>();
     expectTypeOf<Customer['state']>().toEqualTypeOf<string | null | undefined>();
     expectTypeOf<Customer['customerClass']>().toEqualTypeOf<CustomerClass | null>();

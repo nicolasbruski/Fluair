@@ -11,12 +11,88 @@
   max-width: 100%;
 }
 
+.screens:has(> #s-produtos.on) {
+  width: min(100%, 1480px);
+  max-width: 1480px;
+}
+
+.screens:has(> #s-busca.on) {
+  width: min(100%, 1360px);
+  max-width: 1360px;
+}
+
 #busca-table {
-  min-width: 1080px;
+  min-width: 1240px;
+}
+
+#busca-table .search-result-row {
+  cursor: pointer;
+}
+
+#busca-table .search-result-row:hover > td,
+#busca-table .search-result-row:focus-visible > td {
+  background: var(--surface2);
+}
+
+#busca-table .search-result-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#busca-table th:nth-child(2),
+#busca-table td:nth-child(2) {
+  width: 140px;
+  min-width: 140px;
+  white-space: nowrap;
+}
+
+#busca-table th:nth-child(4),
+#busca-table td:nth-child(4) {
+  width: 170px;
+  min-width: 170px;
+}
+
+#busca-table th:nth-child(6),
+#busca-table td:nth-child(6),
+#busca-table th:nth-child(7),
+#busca-table td:nth-child(7) {
+  width: 145px;
+  min-width: 145px;
+  white-space: nowrap;
 }
 
 #products-table {
-  min-width: 900px;
+  min-width: 1120px;
+}
+
+#products-table th:nth-child(3),
+#products-table .products-code {
+  width: 140px;
+  min-width: 140px;
+  padding-right: 16px;
+  padding-left: 16px;
+  overflow-wrap: normal;
+  word-break: normal;
+  white-space: nowrap;
+}
+
+#products-table th:nth-child(5),
+#products-table .products-reference {
+  width: 180px;
+  min-width: 180px;
+  padding-right: 16px;
+  padding-left: 16px;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+#products-table th:last-child,
+#products-table .products-action {
+  width: 230px;
+  min-width: 230px;
+  padding-right: 16px;
+  padding-left: 16px;
+  text-align: center;
 }
 
 .search-result-row > td,
@@ -93,6 +169,209 @@
 
 .price-list-structure-table {
   margin: 0;
+}
+
+#price-lists-add[hidden] {
+  display: none !important;
+}
+
+.price-list-import-target {
+  display: flex;
+  flex: 1 1 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text2);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.price-list-import-target strong {
+  color: var(--text);
+  font-size: 11px;
+}
+
+.price-list-preview,
+.price-list-preview.is-invalid {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 12px;
+  background: var(--surface2);
+  color: var(--text);
+}
+
+.price-list-preview.is-invalid {
+  border-color: #ffd0cc;
+}
+
+.price-list-preview-section {
+  min-width: 0;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.price-list-preview-section h4 {
+  margin: 0 0 8px;
+  color: var(--text);
+  font-size: 11px;
+}
+
+.price-list-preview-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin: 0;
+}
+
+.price-list-preview-metrics.compact {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.price-list-preview-metrics > div {
+  min-width: 0;
+  padding: 7px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.price-list-preview-metrics dt {
+  color: var(--text3);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.price-list-preview-metrics dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.price-list-policy,
+.price-list-muted,
+.price-list-columns,
+.price-list-truncated {
+  margin: 7px 0 0;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.price-list-muted,
+.price-list-columns {
+  color: var(--text2);
+}
+
+.price-list-policy.is-blocking,
+.price-list-truncated {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #fff0ee;
+  color: #9f211a;
+}
+
+.price-list-tax-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.price-list-tax-list > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+
+.price-list-tax-list span,
+.price-list-tax-list small,
+.price-list-image-results span {
+  overflow-wrap: anywhere;
+  color: var(--text2);
+  font-size: 9px;
+}
+
+.price-list-image-policy {
+  display: grid;
+  gap: 7px;
+  margin: 10px 0 0;
+  padding: 9px;
+  border: 1px solid #f1d99d;
+  border-radius: 7px;
+  background: #fff8e8;
+}
+
+.price-list-image-policy legend {
+  padding: 0 4px;
+  color: #72500b;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.price-list-image-policy label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  cursor: pointer;
+}
+
+.price-list-image-policy input {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  accent-color: var(--accent);
+}
+
+.price-list-image-policy small {
+  color: #72500b;
+  line-height: 1.45;
+}
+
+.price-list-image-results {
+  margin-top: 9px;
+}
+
+.price-list-image-results summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.price-list-image-results > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 7px;
+}
+
+.price-list-image-results p {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+}
+
+.price-list-diagnostics.errors {
+  color: #9f211a;
+}
+
+.price-list-diagnostics ul {
+  max-height: 220px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 700px) {
@@ -200,13 +479,11 @@
   }
 
   #busca-table .search-result-row > td:nth-child(3),
-  #busca-table .search-result-action,
   #products-table .products-description,
   #products-table .products-action {
     grid-column: 1 / -1;
   }
 
-  #busca-table .search-result-action .btn,
   #products-table .products-action .btn {
     width: 100%;
     min-height: 44px;
@@ -289,6 +566,10 @@
     flex-direction: column;
   }
 
+  .price-list-preview-metrics.compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .price-list-structure-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -342,6 +623,13 @@
   .price-list-structure-pagination .btn {
     flex: 1 1 120px;
     justify-content: center;
+  }
+
+  .price-list-preview-metrics,
+  .price-list-preview-metrics.compact,
+  .price-list-tax-list,
+  .price-list-image-results > div {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .products-photo-preview {

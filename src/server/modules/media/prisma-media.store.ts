@@ -108,6 +108,7 @@ export class PrismaMediaStore implements MediaStore {
             displayData: Uint8Array.from(media.displayData),
             thumbnailData: Uint8Array.from(media.thumbnailData),
             createdByUserId: context.actorUserId,
+            origin: 'MANUAL_UPLOAD',
           },
           select: { id: true, width: true, height: true, createdAt: true },
         });
@@ -148,6 +149,7 @@ export class PrismaMediaStore implements MediaStore {
         { currentForProducts: { some: {} } },
         { currentForKits: { some: {} } },
         { calculationVersions: { some: {} } },
+        { priceListItems: { some: {} } },
       ],
     };
     if (variant === 'thumb') {

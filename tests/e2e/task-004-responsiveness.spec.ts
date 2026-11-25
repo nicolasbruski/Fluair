@@ -242,7 +242,7 @@ test('Busca preserva dados, ordenação e paginação em layout intencional', as
     await expect(row).toHaveCSS('display', 'table-row');
   }
 
-  await assertElementWithinViewport(row.getByRole('button', { name: 'Ver' }));
+  await expect(row).toHaveAttribute('role', 'link');
   await row.getByRole('button', { name: /Ampliar foto/ }).click();
   const viewer = page.locator('#media-image-viewer');
   await expect(viewer).toHaveClass(/open/);

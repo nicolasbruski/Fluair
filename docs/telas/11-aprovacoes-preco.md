@@ -39,6 +39,10 @@ itens. Identificadores
 técnicos de origem, e-mail do solicitante, campos vazios e subtotais duplicados não são exibidos.
 Texto vindo da API é inserido como texto, não como HTML.
 
+Para solicitações novas, o detalhe fiscal vem do snapshot normalizado da aprovação e mostra código,
+alíquota quando aplicável, valor unitário, seleção e se o componente está incluído ou é somado ao
+preço. Solicitações legadas continuam legíveis pela projeção dos quatro tributos antigos.
+
 Aprovar aceita uma observação opcional. Reprovar exige motivo. O backend exige o papel
 `ADMINISTRATOR`, independentemente de concessões individuais de permissão, e resolve o revisor pela
 sessão, impede autoavaliação e aplica a transição somente se estado e versão ainda coincidirem. Se

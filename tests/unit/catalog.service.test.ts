@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 
 import { CatalogService } from '../../src/server/modules/catalog/catalog.service.js';
@@ -15,14 +16,48 @@ function setup() {
     findMany: vi.fn().mockResolvedValue([
       {
         productCode: 'AV-001',
+        unitPrice: new Prisma.Decimal('0'),
+        commerciallyAvailable: false,
+        taxComponents: [
+          {
+            code: 'IPI',
+            calculationMode: 'FIXED_SOURCE_UNIT_AMOUNT',
+            rate: new Prisma.Decimal('3.25'),
+            sourceUnitAmount: new Prisma.Decimal('4.5'),
+            sourceTaxBase: null,
+            includedInPrice: false,
+            sourceLabel: 'IPI',
+            sourceColumn: 7,
+            displayOrder: 30,
+          },
+        ],
         priceListVersion: {
-          priceList: { id: 'list-1', code: 'VAREJO', name: 'Varejo' },
+          id: 'version-1',
+          version: 2,
+          priceList: {
+            id: 'list-1',
+            code: 'VAREJO',
+            name: 'Varejo',
+            minimumOrderQuantity: 1,
+            maximumOrderQuantity: 49,
+          },
         },
       },
       {
         productCode: 'AV-001',
+        unitPrice: new Prisma.Decimal('125.9'),
+        commerciallyAvailable: true,
+        taxComponents: [],
         priceListVersion: {
-          priceList: { id: 'list-2', code: 'ATACADO', name: 'Atacado' },
+          id: 'version-2',
+          version: 5,
+          priceList: {
+            id: 'list-2',
+            code: 'ATACADO',
+            name: 'Atacado',
+            minimumOrderQuantity: 50,
+            maximumOrderQuantity: null,
+          },
         },
       },
     ]),
@@ -34,6 +69,7 @@ function setup() {
         code: 'AV-001',
         description: 'Produto ofertado',
         reference: 'REF-1',
+        technicalInformation: 'Rosca 1/8 NPT',
         currentImage: image,
       },
       // Um componente existente em Product não é devolvido, pois não veio das ofertas ativas.
@@ -75,6 +111,23 @@ describe('CatalogService', () => {
     const standalone = result.data.items.find((item) => item.kind === 'PRODUCT');
     expect(standalone?.origins.map((origin) => origin.name)).toEqual(['Atacado', 'Varejo']);
     expect(standalone?.image).toMatchObject({ id: image.id });
+    expect(standalone).toMatchObject({
+      technicalInformation: 'Rosca 1/8 NPT',
+      commerciallyAvailable: true,
+      offers: [
+        {
+          version: { id: 'version-1', version: 2 },
+          unitPrice: '0',
+          commerciallyAvailable: false,
+          taxComponents: [{ code: 'IPI', sourceUnitAmount: '4.5' }],
+        },
+        {
+          version: { id: 'version-2', version: 5 },
+          unitPrice: '125.9',
+          commerciallyAvailable: true,
+        },
+      ],
+    });
     expect(result.data.items.find((item) => item.kind === 'KIT')?.reference).toBe('REF-KIT-1');
     const query = product.findMany.mock.calls[0]?.[0] as unknown as {
       where: { code: { in: string[] } };

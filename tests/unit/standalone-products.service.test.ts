@@ -14,6 +14,8 @@ function list(overrides: Record<string, unknown> = {}) {
     name: 'Produtos avulsos',
     type: 'STANDALONE_PRODUCT',
     active: true,
+    minimumOrderQuantity: 1,
+    maximumOrderQuantity: 49,
     activeVersion: { id: versionId, version: 4 },
     ...overrides,
   };
@@ -24,13 +26,29 @@ function item(code = 'PRD-01') {
     productCode: code,
     description: 'Produto kit sem estrutura',
     reference: 'REF-01',
+    technicalInformation: 'Informação histórica',
     unitPrice: new Prisma.Decimal('1234.5678'),
+    commerciallyAvailable: true,
     pisRate: new Prisma.Decimal('1.6500'),
     cofinsRate: new Prisma.Decimal('7.6000'),
     ipiRate: new Prisma.Decimal('3.2500'),
     ipiIncluded: false,
     icmsRate: new Prisma.Decimal('12.0000'),
     sourceRow: 2,
+    versionImage: null,
+    taxComponents: [
+      {
+        code: 'IPI',
+        calculationMode: 'FIXED_SOURCE_UNIT_AMOUNT',
+        rate: new Prisma.Decimal('3.25'),
+        sourceUnitAmount: new Prisma.Decimal('40.12'),
+        sourceTaxBase: null,
+        includedInPrice: false,
+        sourceLabel: 'IPI',
+        sourceColumn: 7,
+        displayOrder: 30,
+      },
+    ],
   };
 }
 
@@ -52,7 +70,14 @@ describe('catálogo e preço de produto sem estrutura', () => {
         findMany,
       },
       product: {
-        findMany: vi.fn().mockResolvedValue([{ id: 'product-1', code: 'PRD-01' }]),
+        findMany: vi.fn().mockResolvedValue([
+          {
+            id: 'product-1',
+            code: 'PRD-01',
+            technicalInformation: 'Informação atual',
+            currentImage: null,
+          },
+        ]),
       },
     } as unknown as PrismaClient;
 
@@ -89,6 +114,9 @@ describe('catálogo e preço de produto sem estrutura', () => {
             ipiRate: '3.25',
             ipiIncluded: false,
             icmsRate: '12',
+            technicalInformation: 'Informação atual',
+            commerciallyAvailable: true,
+            taxComponents: [{ code: 'IPI', sourceUnitAmount: '40.12' }],
           },
         ],
       },
@@ -100,7 +128,11 @@ describe('catálogo e preço de produto sem estrutura', () => {
     const prisma = {
       priceList: { findUnique: vi.fn().mockResolvedValue(list()) },
       priceListItem: { findUnique: vi.fn().mockResolvedValue(item()) },
-      product: { findUnique: vi.fn().mockResolvedValue({ id: 'product-1' }) },
+      product: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ id: 'product-1', technicalInformation: 'Informação atual' }),
+      },
     } as unknown as PrismaClient;
     const service = new StandaloneProductsService(prisma);
 
@@ -129,6 +161,28 @@ describe('catálogo e preço de produto sem estrutura', () => {
       }),
     );
     expect(response.data.product).not.toHaveProperty('priceWithIpi');
+  });
+
+  it('mantém preço zero consultável, mas impede sua resolução para venda', async () => {
+    const unavailable = {
+      ...item(),
+      unitPrice: new Prisma.Decimal('0'),
+      commerciallyAvailable: false,
+    };
+    const prisma = {
+      priceList: { findUnique: vi.fn().mockResolvedValue(list()) },
+      priceListItem: { findUnique: vi.fn().mockResolvedValue(unavailable) },
+      product: { findUnique: vi.fn().mockResolvedValue(null) },
+    } as unknown as PrismaClient;
+    const service = new StandaloneProductsService(prisma);
+
+    await expectCode(
+      service.resolveStandalonePrice(listId, 'PRD-01'),
+      'STANDALONE_PRODUCT_UNAVAILABLE',
+    );
+    await expect(service.price(listId, 'PRD-01')).resolves.toMatchObject({
+      data: { product: { unitPrice: '0', commerciallyAvailable: false } },
+    });
   });
 
   it('rejeita item ausente, lista incorreta, lista sem versão e versão alterada', async () => {

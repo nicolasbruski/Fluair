@@ -2,6 +2,11 @@ import type { PriceListTypeCode } from './pricing.js';
 import type { NullableImageReference } from './media.js';
 import type { LastOrderPrice } from './last-order-price.js';
 import type { OrderPriceViolation } from './order-price-approvals.js';
+import type {
+  AppliedTaxComponentSnapshot,
+  PriceListTaxComponentSnapshot,
+  TaxComponentCode,
+} from './tax-components.js';
 
 export interface EligibleOrderPriceList {
   id: string;
@@ -42,6 +47,7 @@ export interface OrderStandaloneCatalogItem {
     cofinsRate: string;
     ipiRate: string;
     icmsRate: string;
+    taxComponents?: PriceListTaxComponentSnapshot[];
   }>;
   pisRate: string;
   cofinsRate: string;
@@ -52,6 +58,7 @@ export interface OrderStandaloneCatalogItem {
   priceListVersion: number;
   priceList: { id: string; code: string; name: string };
   image: NullableImageReference;
+  taxComponents?: PriceListTaxComponentSnapshot[];
 }
 
 export interface OrderCalculatedProductCatalogItem {
@@ -168,6 +175,8 @@ export interface OrderDraftCartItem {
   /** @deprecated Compatibility with drafts saved before per-tax selection. */
   taxRate?: number | undefined;
   taxes?: OrderTaxSelections | undefined;
+  taxComponents?: PriceListTaxComponentSnapshot[] | undefined;
+  selectedTaxCodes?: TaxComponentCode[] | undefined;
   referencePrice: number;
   priceEdited: boolean;
   priceReference: 'MINIMUM' | 'NORMAL' | 'UNIT';
@@ -189,6 +198,7 @@ export interface OrderDraftCartItem {
         cofinsRate: number;
         ipiRate: number;
         icmsRate: number;
+        taxComponents?: PriceListTaxComponentSnapshot[];
       }>
     | undefined;
   ipiRate?: number | undefined;
@@ -275,6 +285,7 @@ export type OrderQuoteLineInput =
       quantity: number;
       negotiatedUnitPrice?: string;
       appliedTaxes?: OrderAppliedTaxes;
+      selectedTaxCodes?: TaxComponentCode[];
     }
   | {
       kind: 'KIT';
@@ -283,6 +294,7 @@ export type OrderQuoteLineInput =
       quantity: number;
       negotiatedUnitPrice?: string;
       appliedTaxes?: OrderAppliedTaxes;
+      selectedTaxCodes?: TaxComponentCode[];
     };
 
 export interface OrderQuoteInput {
@@ -315,6 +327,8 @@ export interface OrderTaxBreakdown {
   icms: { selected: boolean; rate: string; unitAmount: string };
   ipi: { selected: boolean; rate: string; unitAmount: string };
   totalUnitAmount: string;
+  /** Authoritative for newly created quotes; named fields remain a legacy projection. */
+  components?: AppliedTaxComponentSnapshot[];
 }
 
 export type OrderQuoteLine =
@@ -471,6 +485,8 @@ export interface OrderItemSnapshot {
   negotiatedUnitPrice: string;
   finalUnitPrice?: string;
   taxes?: OrderTaxBreakdown | null;
+  /** Authoritative for new persisted orders; absent on legacy rows. */
+  taxComponents?: AppliedTaxComponentSnapshot[];
   minimumReferencePrice: string | null;
   normalReferencePrice: string | null;
   ipiRate: string | null;

@@ -1,4 +1,5 @@
 import { ROLE_CODES, type AuthenticatedUser } from '../shared/auth.js';
+import { formatFiscalDocument, sanitizeFiscalDocumentInput } from '../shared/fiscal-document.js';
 import {
   legacyCustomerSegmentLabel,
   type Customer,
@@ -7,14 +8,21 @@ import {
   type CustomerFilters,
   type CustomerSegment,
 } from '../shared/customers.js';
+import type {
+  CustomerImportDiagnostic,
+  CustomerImportPreview,
+  CustomerImportResult,
+} from '../shared/customer-import.js';
 import { ApiError } from './services/api.js';
 import {
   createCustomer,
+  confirmCustomerImport,
   exportCustomers,
   getCustomer,
   getCustomerCalculationLinks,
   listCustomerClassifications,
   listCustomers,
+  previewCustomerImport,
   setCustomerActive,
   updateCustomer,
   type CustomerInput,
@@ -35,6 +43,11 @@ let loadedLinksCustomerId: string | null = null;
 let searchTimer: number | undefined;
 let requestSequence = 0;
 let initialized = false;
+let importFile: File | null = null;
+let importPreview: CustomerImportPreview | null = null;
+let importBusy: 'preview' | 'confirm' | null = null;
+let importNeedsRepreview = false;
+let importReturnFocus: HTMLElement | null = null;
 
 function element<T extends Element>(selector: string): T {
   const found = document.querySelector<T>(selector);
@@ -44,6 +57,10 @@ function element<T extends Element>(selector: string): T {
 
 function canManage(): boolean {
   return currentUser?.roleCode === ROLE_CODES.administrator;
+}
+
+function customerTaxId(customer: Customer): string | null {
+  return customer.taxId ?? customer.cnpj ?? null;
 }
 
 function clear(node: Element): void {
@@ -221,10 +238,13 @@ function renderCustomers(): void {
     statusBadge.classList.add('customer-status-badge');
     nameContent.append(name, statusBadge);
     legalName.append(nameContent);
-    const cnpj = document.createElement('td');
-    cnpj.className = 'customer-tax-id';
-    cnpj.dataset.label = 'CNPJ';
-    optionalCellValue(cnpj, customer.cnpj ? formatCnpj(customer.cnpj) : null);
+    const taxId = document.createElement('td');
+    taxId.className = 'customer-tax-id';
+    taxId.dataset.label = 'CPF/CNPJ';
+    optionalCellValue(
+      taxId,
+      customerTaxId(customer) ? formatFiscalDocument(customerTaxId(customer)) : null,
+    );
     const city = document.createElement('td');
     city.className = 'customer-city';
     city.dataset.label = 'Cidade';
@@ -273,7 +293,7 @@ function renderCustomers(): void {
     row.append(
       code,
       legalName,
-      cnpj,
+      taxId,
       city,
       state,
       customerClass,
@@ -495,7 +515,10 @@ function renderCustomerInfo(customer: Customer): void {
   grid.append(
     customerInfoItem('Código', customer.code),
     customerInfoItem('Situação', customer.active ? 'Ativo' : 'Desativado'),
-    customerInfoItem('CNPJ', customer.cnpj ? formatCnpj(customer.cnpj) : null),
+    customerInfoItem(
+      'CPF/CNPJ',
+      customerTaxId(customer) ? formatFiscalDocument(customerTaxId(customer)) : null,
+    ),
     customerInfoItem('Razão social', customer.legalName, true),
     customerInfoItem('Cidade', customer.city),
     customerInfoItem('UF', customer.state),
@@ -577,16 +600,6 @@ function setInputValue(id: string, value: string | null): void {
   element<HTMLInputElement | HTMLTextAreaElement>(`#${id}`).value = value ?? '';
 }
 
-function formatCnpj(value: string): string {
-  return value
-    .replace(/\D/g, '')
-    .slice(0, 14)
-    .replace(/^(\d{2})(\d)/, '$1.$2')
-    .replace(/^(\d{2})\.(\d{3})(\d)/, '$1.$2.$3')
-    .replace(/\.(\d{3})(\d)/, '.$1/$2')
-    .replace(/(\d{4})(\d)/, '$1-$2');
-}
-
 function selectClassification(
   selector: string,
   value: CustomerClass | CustomerSegment | null | undefined,
@@ -619,7 +632,7 @@ function openForm(id?: string): void {
     : 'Adicionar cliente';
   setInputValue('customer-code', customer?.code ?? '');
   setInputValue('customer-legal-name', customer?.legalName ?? '');
-  setInputValue('customer-cnpj', formatCnpj(customer?.cnpj ?? ''));
+  setInputValue('customer-tax-id', formatFiscalDocument(customer ? customerTaxId(customer) : ''));
   setInputValue('customer-city', customer?.city ?? '');
   setInputValue('customer-state', customer?.state ?? '');
   selectClassification('#customer-class', customer?.customerClass);
@@ -662,7 +675,7 @@ function formInput(): CustomerInput {
   return {
     code: inputValue('customer-code'),
     legalName: inputValue('customer-legal-name'),
-    cnpj: inputValue('customer-cnpj'),
+    taxId: inputValue('customer-tax-id'),
     city: inputValue('customer-city'),
     state: inputValue('customer-state'),
     segment:
@@ -740,7 +753,7 @@ async function performExport(): Promise<void> {
       [
         'Código',
         'Razão Social',
-        'CNPJ',
+        'CPF/CNPJ',
         'Cidade',
         'Estado',
         'Classe',
@@ -752,7 +765,7 @@ async function performExport(): Promise<void> {
       ...response.data.customers.map((customer) => [
         customer.code,
         customer.legalName,
-        customer.cnpj,
+        customerTaxId(customer),
         customer.city,
         customer.state,
         customer.customerClass?.name ?? 'Não classificado',
@@ -792,6 +805,275 @@ function resetFilters(): void {
   void load();
 }
 
+function importState(message: string, error = false): void {
+  const target = element<HTMLElement>('#customer-import-state');
+  target.textContent = message;
+  target.classList.toggle('is-error', error);
+}
+
+function importErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) return apiMessage(error);
+  if (error.status === 403) return 'Seu usuário não tem permissão para importar clientes.';
+  if (error.status === 413) return 'O arquivo excede o limite de 10 MB.';
+  if (error.status === 422)
+    return 'A planilha contém erros. Revise os diagnósticos e gere uma nova prévia.';
+  if (error.status === 409)
+    return 'O arquivo ou a base mudou desde a prévia. Gere uma nova prévia antes de confirmar.';
+  if (error.status === 400) return error.message || 'Selecione um arquivo .xls ou .xlsx válido.';
+  return error.message;
+}
+
+function countCard(label: string, value: number): HTMLElement {
+  const card = document.createElement('div');
+  card.className = 'customer-import-count';
+  const number = document.createElement('strong');
+  number.textContent = value.toLocaleString('pt-BR');
+  const caption = document.createElement('span');
+  caption.textContent = label;
+  card.append(number, caption);
+  return card;
+}
+
+function diagnosticList(
+  title: string,
+  diagnostics: CustomerImportDiagnostic[],
+  kind: 'error' | 'warning',
+): HTMLElement | null {
+  if (!diagnostics.length) return null;
+  const section = document.createElement('section');
+  section.className = `customer-import-diagnostic-group is-${kind}`;
+  const heading = document.createElement('h4');
+  heading.textContent = `${title} (${diagnostics.length.toLocaleString('pt-BR')})`;
+  const list = document.createElement('ul');
+  for (const diagnostic of diagnostics) {
+    const item = document.createElement('li');
+    const location = [diagnostic.sheet, diagnostic.row ? `linha ${diagnostic.row}` : '']
+      .filter(Boolean)
+      .join(', ');
+    item.textContent = `${location ? `${location}: ` : ''}${diagnostic.message}`;
+    list.append(item);
+  }
+  section.append(heading, list);
+  return section;
+}
+
+function renderImportPreview(preview: CustomerImportPreview): void {
+  const region = element<HTMLElement>('#customer-import-preview');
+  const counts = element<HTMLElement>('#customer-import-counts');
+  counts.replaceChildren(
+    countCard('Linhas lidas', preview.sourceRowCount),
+    countCard('Linhas efetivas', preview.effectiveRowCount),
+    countCard('Novos', preview.createCount),
+    countCard('A atualizar', preview.updateCount),
+    countCard('Inalterados', preview.unchangedCount),
+    countCard('Códigos repetidos', preview.duplicateCodeCount),
+    countCard('Documentos repetidos', preview.duplicateTaxIdCount),
+    countCard('Não classificados', preview.unclassifiedCount),
+  );
+  element<HTMLElement>('#customer-import-confirm-copy').textContent = preview.valid
+    ? `Ao confirmar, ${preview.createCount.toLocaleString('pt-BR')} cliente(s) serão criados e ${preview.updateCount.toLocaleString('pt-BR')} atualizado(s).`
+    : 'A confirmação está bloqueada enquanto a planilha tiver erros.';
+
+  const diagnostics = element<HTMLElement>('#customer-import-diagnostics');
+  diagnostics.replaceChildren();
+  const errorList = diagnosticList('Erros', preview.errors, 'error');
+  const warningList = diagnosticList('Avisos', preview.warnings, 'warning');
+  if (errorList) diagnostics.append(errorList);
+  if (warningList) diagnostics.append(warningList);
+  if (preview.diagnosticsTruncated) {
+    const truncated = document.createElement('p');
+    truncated.className = 'customer-import-truncated';
+    truncated.textContent = `A lista foi limitada. Há ${preview.diagnosticCount.toLocaleString('pt-BR')} diagnóstico(s) no total.`;
+    diagnostics.append(truncated);
+  }
+
+  const changes = element<HTMLElement>('#customer-import-changes');
+  changes.replaceChildren();
+  if (preview.changes.length) {
+    const heading = document.createElement('h4');
+    heading.textContent = 'Amostra de alterações';
+    const list = document.createElement('ul');
+    for (const change of preview.changes) {
+      const item = document.createElement('li');
+      const action =
+        change.action === 'create'
+          ? 'Novo'
+          : change.action === 'update'
+            ? 'Atualizar'
+            : 'Sem alteração';
+      item.textContent = `${action}: ${change.code} · ${change.legalName}${change.changedFields.length ? ` — ${change.changedFields.join(', ')}` : ''}`;
+      list.append(item);
+    }
+    changes.append(heading, list);
+  }
+  region.hidden = false;
+}
+
+function resetImportSelection(keepResult = false): void {
+  importFile = null;
+  importPreview = null;
+  importBusy = null;
+  importNeedsRepreview = false;
+  element<HTMLInputElement>('#customer-import-file').value = '';
+  element<HTMLElement>('#customer-import-file-meta').hidden = true;
+  element<HTMLElement>('#customer-import-preview').hidden = true;
+  element<HTMLElement>('#customer-import-diagnostics').replaceChildren();
+  element<HTMLElement>('#customer-import-changes').replaceChildren();
+  if (!keepResult) element<HTMLElement>('#customer-import-result').hidden = true;
+  const confirm = element<HTMLButtonElement>('#customer-import-confirm');
+  confirm.disabled = true;
+  confirm.textContent = 'Confirmar importação';
+}
+
+function setImportControls(): void {
+  const busy = importBusy !== null;
+  element<HTMLInputElement>('#customer-import-file').disabled = busy;
+  element<HTMLButtonElement>('#customer-import-close').disabled = busy;
+  element<HTMLButtonElement>('#customer-import-cancel').disabled = busy;
+  const confirm = element<HTMLButtonElement>('#customer-import-confirm');
+  confirm.textContent = importNeedsRepreview
+    ? 'Gerar nova prévia'
+    : importBusy === 'confirm'
+      ? 'Confirmando…'
+      : 'Confirmar importação';
+  confirm.disabled = busy || (!importNeedsRepreview && !importPreview?.valid);
+}
+
+async function previewSelectedImport(): Promise<void> {
+  const file = importFile;
+  if (!file || importBusy) return;
+  importPreview = null;
+  importNeedsRepreview = false;
+  element<HTMLElement>('#customer-import-preview').hidden = true;
+  element<HTMLElement>('#customer-import-result').hidden = true;
+  importBusy = 'preview';
+  setImportControls();
+  importState('Analisando a planilha no servidor…');
+  try {
+    const response = await previewCustomerImport(file);
+    if (file !== importFile) return;
+    importPreview = response.data.preview;
+    renderImportPreview(importPreview);
+    importState(
+      importPreview.valid
+        ? 'Prévia concluída. Revise o resumo antes de confirmar.'
+        : `Prévia concluída com ${importPreview.errorCount.toLocaleString('pt-BR')} erro(s).`,
+      !importPreview.valid,
+    );
+    if (!importPreview.valid) element<HTMLElement>('#customer-import-preview').focus();
+  } catch (error) {
+    if (file !== importFile) return;
+    importState(importErrorMessage(error), true);
+  } finally {
+    if (file === importFile) {
+      importBusy = null;
+      setImportControls();
+    }
+  }
+}
+
+async function selectImportFile(file: File | null): Promise<void> {
+  resetImportSelection();
+  if (!file) {
+    importState('Selecione um arquivo para começar.');
+    return;
+  }
+  importFile = file;
+  const meta = element<HTMLElement>('#customer-import-file-meta');
+  meta.textContent = `${file.name} · ${(file.size / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`;
+  meta.hidden = false;
+  setImportControls();
+  await previewSelectedImport();
+}
+
+function renderImportResult(result: CustomerImportResult): void {
+  const target = element<HTMLElement>('#customer-import-result');
+  target.textContent = `Importação concluída: ${result.createdCount.toLocaleString('pt-BR')} criado(s), ${result.updatedCount.toLocaleString('pt-BR')} atualizado(s), ${result.unchangedCount.toLocaleString('pt-BR')} inalterado(s) e ${result.warningCount.toLocaleString('pt-BR')} aviso(s).`;
+  target.hidden = false;
+  target.focus();
+}
+
+async function confirmImport(): Promise<void> {
+  if (importNeedsRepreview) {
+    await previewSelectedImport();
+    return;
+  }
+  const file = importFile;
+  const preview = importPreview;
+  if (!file || !preview?.valid || importBusy) return;
+  importBusy = 'confirm';
+  setImportControls();
+  importState('Confirmando a importação. Não feche esta janela…');
+  try {
+    const response = await confirmCustomerImport(file, preview.fileHash);
+    const result = response.data.imported;
+    resetImportSelection(true);
+    renderImportResult(result);
+    importState('Todos os dados foram confirmados em uma única operação.');
+    page = 1;
+    await loadPage();
+    setFeedback(
+      `Importação concluída: ${result.createdCount.toLocaleString('pt-BR')} cliente(s) criado(s) e ${result.updatedCount.toLocaleString('pt-BR')} atualizado(s).`,
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      importPreview = null;
+      importNeedsRepreview = true;
+      element<HTMLElement>('#customer-import-preview').hidden = true;
+    }
+    importState(importErrorMessage(error), true);
+    element<HTMLElement>('#customer-import-state').focus();
+  } finally {
+    importBusy = null;
+    setImportControls();
+  }
+}
+
+function openImportModal(): void {
+  if (!canManage()) return;
+  importReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  resetImportSelection();
+  importState('Selecione um arquivo para começar.');
+  element<HTMLElement>('#customer-import-modal').classList.add('open');
+  element<HTMLInputElement>('#customer-import-file').focus();
+}
+
+function closeImportModal(): void {
+  if (importBusy) return;
+  element<HTMLElement>('#customer-import-modal').classList.remove('open');
+  resetImportSelection();
+  importReturnFocus?.focus();
+  importReturnFocus = null;
+}
+
+function handleImportKeyboard(event: KeyboardEvent): void {
+  const modal = element<HTMLElement>('#customer-import-modal');
+  if (!modal.classList.contains('open')) return;
+  if (event.key === 'Escape') {
+    if (!importBusy) {
+      event.preventDefault();
+      closeImportModal();
+    }
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusable = [
+    ...modal.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((item) => !item.hasAttribute('hidden') && item.getClientRects().length > 0);
+  const first = focusable[0];
+  const last = focusable.at(-1);
+  if (!first || !last) return;
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 export function initializeCustomersPage(): void {
   if (initialized) return;
   initialized = true;
@@ -816,6 +1098,7 @@ export function initializeCustomersPage(): void {
   }
   element<HTMLButtonElement>('#customers-clear').addEventListener('click', resetFilters);
   element<HTMLButtonElement>('#customers-add').addEventListener('click', () => openForm());
+  element<HTMLButtonElement>('#customers-import').addEventListener('click', openImportModal);
   element<HTMLButtonElement>('#customers-export').addEventListener(
     'click',
     () => void performExport(),
@@ -835,9 +1118,9 @@ export function initializeCustomersPage(): void {
   element<HTMLFormElement>('#customer-form').addEventListener('submit', (event) => {
     void submitForm(event);
   });
-  element<HTMLInputElement>('#customer-cnpj').addEventListener('input', (event) => {
+  element<HTMLInputElement>('#customer-tax-id').addEventListener('input', (event) => {
     const input = event.currentTarget as HTMLInputElement;
-    input.value = formatCnpj(input.value);
+    input.value = sanitizeFiscalDocumentInput(input.value);
   });
   element<HTMLInputElement>('#customer-state').addEventListener('input', (event) => {
     const input = event.currentTarget as HTMLInputElement;
@@ -849,6 +1132,17 @@ export function initializeCustomersPage(): void {
   element<HTMLButtonElement>('#customer-status-confirm').addEventListener('click', () => {
     void confirmStatus();
   });
+  element<HTMLInputElement>('#customer-import-file').addEventListener('change', (event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    void selectImportFile(input.files?.[0] ?? null);
+  });
+  element<HTMLButtonElement>('#customer-import-confirm').addEventListener('click', () => {
+    void confirmImport();
+  });
+  for (const selector of ['#customer-import-close', '#customer-import-cancel']) {
+    element<HTMLButtonElement>(selector).addEventListener('click', closeImportModal);
+  }
+  element<HTMLElement>('#customer-import-modal').addEventListener('keydown', handleImportKeyboard);
   element<HTMLButtonElement>('#customer-info-tab').addEventListener('click', () => {
     selectCustomerDetailsTab('info');
   });
@@ -875,6 +1169,7 @@ export function initializeCustomersPage(): void {
 export function showCustomersPage(user: AuthenticatedUser): void {
   currentUser = user;
   element<HTMLButtonElement>('#customers-add').hidden = !canManage();
+  element<HTMLButtonElement>('#customers-import').hidden = !canManage();
   setFeedback('');
   void (async () => {
     await loadPage();
