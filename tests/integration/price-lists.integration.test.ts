@@ -584,6 +584,50 @@ describe('API administrativa de listas de preço', () => {
     expect(context.repository.audits).toEqual([]);
   });
 
+  it('confirma a foto de um item importado de uma lista ODS avulsa', async () => {
+    const user = access(['matrix.manage']);
+    const context = setup(user);
+    const agent = await authenticatedAgent(context.app, user);
+    const created = await agent
+      .post('/api/v1/price-lists')
+      .set('Origin', testConfig.APP_URL)
+      .send({ code: 'ODS_FLAT', name: 'Lista avulsa com foto', type: 'STANDALONE_PRODUCT' })
+      .expect(201);
+    const listId = created.body.data.priceList.id as string;
+    const file = await odsWorkbookWithPng(
+      [
+        ['Imagem', 'Código', 'Descrição', 'Referência', 'Preço Unitário', 'IPI'],
+        ['', 'FLAT-IMAGE', 'Produto com foto', 'REF', 100, 3.25],
+      ],
+      'FLAT-IMAGE',
+    );
+    const upload = (action: 'preview' | 'confirm') =>
+      agent
+        .post(`/api/v1/price-lists/${listId}/import/${action}`)
+        .set('Origin', testConfig.APP_URL)
+        .set('Content-Type', 'application/octet-stream')
+        .set('x-file-name', 'implementador.ods');
+
+    const { body } = await upload('preview').send(file).expect(200);
+    const preview = body.data.preview;
+    expect(preview).toMatchObject({
+      profile: 'FLAT_STANDALONE_V1',
+      valid: true,
+      imageSummary: { validCount: 1, firstProductImageCount: 1 },
+      imageResults: [{ code: 'FLAT-IMAGE', status: 'NEW_IMAGE' }],
+    });
+
+    const confirmed = await upload('confirm')
+      .set('x-expected-file-hash', preview.fileHash as string)
+      .set('x-preview-fingerprint', preview.confirmationFingerprint as string)
+      .send(file)
+      .expect(201);
+    expect(confirmed.body.data.imported).toMatchObject({
+      itemCount: 1,
+      imageSummary: { createdCount: 1, incompatibleCount: 0 },
+    });
+  });
+
   it('confirma catálogo completo com informação técnica, tributos, disponibilidade e imagem', async () => {
     const user = access(['matrix.manage']);
     const context = setup(user);

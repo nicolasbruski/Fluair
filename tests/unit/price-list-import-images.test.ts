@@ -29,6 +29,44 @@ function item(code: string, sourceRow: number): StandaloneProductListItemInput {
 }
 
 describe('prévia de imagens de lista ODS', () => {
+  it('associa imagens aos produtos do perfil plano avulso', async () => {
+    const png = await safeImageFixture('png', 20, 10);
+    const parsed: ParsedPriceListWorkbook = {
+      type: 'STANDALONE_PRODUCT',
+      profile: 'FLAT_STANDALONE_V1',
+      format: 'ODS',
+      sheetName: 'Implementador',
+      warnings: [],
+      items: [item('FLAT-01', 3)],
+      imageReferences: [
+        {
+          path: 'Pictures/foto.png',
+          mimeType: 'image/png',
+          sheetName: 'Implementador',
+          row: 3,
+          column: 1,
+          frame: 'Foto',
+          data: png,
+        },
+      ],
+    };
+
+    const result = await analyzePriceListImages(parsed, []);
+
+    expect(result.errors).toEqual([]);
+    expect(result.summary).toMatchObject({
+      referencedCount: 1,
+      validCount: 1,
+      firstProductImageCount: 1,
+    });
+    expect(result.results).toEqual([
+      expect.objectContaining({ code: 'FLAT-01', status: 'NEW_IMAGE', representation: 'PNG' }),
+    ]);
+    expect(result.prepared).toEqual([
+      expect.objectContaining({ code: 'FLAT-01', status: 'NEW_IMAGE' }),
+    ]);
+  });
+
   it('prefere PNG ao EMF, deduplica bytes e preserva conflito manual', async () => {
     const png = await safeImageFixture('png', 20, 10);
     const hash = createHash('sha256').update(png).digest('hex');

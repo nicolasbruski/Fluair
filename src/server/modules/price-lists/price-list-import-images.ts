@@ -102,7 +102,7 @@ export async function analyzePriceListImages(
   const results: PriceListImportImageResult[] = [];
   const errors: SpreadsheetDiagnostic[] = [];
   const warnings: SpreadsheetDiagnostic[] = [];
-  if (parsed.profile !== 'COMMERCIAL_CATALOG_V1' || parsed.format !== 'ODS') {
+  if (parsed.type !== 'STANDALONE_PRODUCT' || parsed.format !== 'ODS') {
     return { summary, results, fingerprint: sha256('NO_IMAGES'), errors, warnings, prepared: [] };
   }
   const sheetName = parsed.sheetName ?? 'Planilha';
