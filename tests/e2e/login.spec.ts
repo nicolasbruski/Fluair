@@ -40,7 +40,8 @@ test('impede abrir diretamente a fonte legada sem proteção', async ({ page }) 
   await page.goto('/fluair-tabpreco-merge-pedidos.html');
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.locator('.login-logo')).toBeVisible();
-  await expect(page.locator('.login-logo')).toHaveAttribute('src', '/Logo.jpg');
+  await expect(page.locator('.login-logo')).toHaveAttribute('src', '/logo_nova_fluair.jpg');
+  await expect(page.locator('.login-logo')).toHaveJSProperty('naturalWidth', 2726);
   await expect(page.getByRole('heading')).toBeVisible();
   await expect(page.locator('#login-email')).toHaveValue('');
 
@@ -107,7 +108,10 @@ test('valida, autentica, filtra o menu e encerra a sessão', async ({ page }) =>
   await expect(page).toHaveURL(/\/calculos\?perfil=implementador&page=2$/);
   await expect(page.getByRole('navigation').getByRole('link', { name: /Busca/ })).toBeVisible();
   await expect(page.locator('#app-nav .nav-logo img')).toBeVisible();
-  await expect(page.locator('#app-nav .nav-logo img')).toHaveAttribute('src', '/Logo.jpg');
+  await expect(page.locator('#app-nav .nav-logo img')).toHaveAttribute(
+    'src',
+    '/logo_nova_fluair.jpg',
+  );
   await page.screenshot({ path: 'test-results/navbar-logo.png', fullPage: false });
   await expect(page.getByRole('navigation').getByRole('link', { name: /Usuários/ })).toBeHidden();
   await expect(page.locator('#login-password')).toHaveValue('');

@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" type="image/svg+xml" href="/favicon-fluair.svg">
 <title>Fluair — Comissões</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
@@ -71,13 +72,8 @@ body{font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;background:
   padding:0 20px;gap:16px;
 }
 .nav-brand{display:flex;align-items:center;gap:10px;flex-shrink:0}
-.nav-logo{
-  width:65px;height:65px;
-  border-radius:9px;
-  display:flex;align-items:center;justify-content:center;
-  overflow:hidden;
-}
-.nav-logo img{width:100%;height:100%;object-fit:contain;display:block;}
+.nav-logo{width:126px}
+.nav-logo img{width:100%;height:auto;display:block}
 .nav-name{font-size:16px;font-weight:700;color:var(--ink);letter-spacing:-.4px}
 .nav-name span{font-weight:400;color:var(--ink3);font-size:13px;margin-left:4px}
 .nav-sep{width:1px;height:20px;background:var(--border2);flex-shrink:0}
@@ -652,8 +648,8 @@ td.mono{font-size:11px}
 .stat,.stat-val,.customers-table td{min-width:0;overflow-wrap:anywhere}
 
 @media(max-width:760px){
-  .nav{height:auto;min-height:var(--nav-h);display:grid;grid-template-columns:48px minmax(0,1fr);gap:6px 10px;padding:6px 10px max(6px,env(safe-area-inset-bottom))}
-  .nav-brand{grid-column:1;grid-row:1}.nav-logo{width:48px;height:44px}.nav-sep{display:none}
+  .nav{height:auto;min-height:var(--nav-h);display:grid;grid-template-columns:104px minmax(0,1fr);gap:6px 10px;padding:6px 10px max(6px,env(safe-area-inset-bottom))}
+  .nav-brand{grid-column:1;grid-row:1}.nav-logo{width:100%}.nav-sep{display:none}
   .nav-tabs{grid-column:2;grid-row:1;min-width:0;justify-content:flex-end}.nav-tab{padding-inline:11px}
   .nav-right{grid-column:1/-1;grid-row:2;display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0}
   .nav-action{min-width:0;white-space:normal}.nav-pill{display:none}
@@ -715,7 +711,7 @@ td.mono{font-size:11px}
 <!-- ═══════════ NAV ═══════════ -->
 <nav class="nav">
   <div class="nav-brand">
-    <div class="nav-logo"><img src="/comissoes/imagem/Logo.jpg" alt="Logo"></div>
+    <div class="nav-logo"><img src="/comissoes/imagem/logo_nova_fluair.jpg" width="2726" height="710" alt="Fluair"></div>
     
   </div>
   <div class="nav-sep"></div>

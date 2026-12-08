@@ -201,8 +201,8 @@ test('cobre login, API indisponível e o módulo externo de Comissões', async (
   await page.route('**/api/v1/commissions/customers', (route) =>
     json(route, { data: { customers: [] } }),
   );
-  await page.route('**/comissoes/imagem/Logo.jpg', (route) =>
-    route.fulfill({ status: 204, body: '' }),
+  await page.route('**/comissoes/imagem/logo_nova_fluair.jpg', (route) =>
+    route.fulfill({ path: 'Comissoes/imagem/logo_nova_fluair.jpg' }),
   );
   await page.goto('/comissoes');
   await expect(page.locator('body')).toBeVisible();

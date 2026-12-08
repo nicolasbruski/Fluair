@@ -14,9 +14,9 @@ describe('transformPrototype', () => {
     const transformed = transformPrototype(original);
 
     expect(transformed).toContain('id="login-form"');
-    expect(transformed).toContain('<link rel="icon" type="image/jpeg" href="/Logo.jpg">');
-    expect(transformed.match(/<img[^>]+src="\/Logo\.jpg"[^>]+alt="Fluair"/g)).toHaveLength(1);
-    expect(transformed).toContain('<span class="nav-logo"><img src="/Logo.jpg" alt=""></span>');
+    expect(transformed).toContain('<link rel="icon" type="image/svg+xml" href="/favicon-fluair.svg">');
+    expect(transformed).toContain('<img class="login-logo" src="/logo_nova_fluair.jpg"');
+    expect(transformed).toContain('<span class="nav-logo"><img src="/logo_nova_fluair.jpg"');
     expect(transformed).toContain('class="nav-logo"');
     expect(transformed).toContain('id="hide-reference-prices"');
     expect(transformed).toContain('id="order-hide-reference-prices"');

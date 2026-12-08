@@ -145,7 +145,9 @@ pedido. `ACCEPTED` significa somente aceitação pelo provedor, pois o webhook f
 No corpo HTML e na versão em texto do e-mail, cada item informa separadamente a **Referência**
 comercial, como `VRE-9932`, o **Preço unitário** negociado e o **Preço com impostos**. Pedidos novos
 também apresentam cada componente do snapshot, sua alíquota quando aplicável, valor unitário,
-seleção e indicação de valor incluído ou somado, sem consultar a lista ativa atual. No HTML,
+seleção e indicação de valor incluído ou somado, sem consultar a lista ativa atual. PIS e
+COFINS são apresentados juntos como **PIS/COFINS**, com a alíquota e o valor combinados, inclusive
+para pedidos legados que fotografaram os dois componentes separadamente. No HTML,
 **Total de itens** e **Valor Total** ocupam a última linha da tabela de itens, nas duas colunas mais à
 direita. O valor monetário usa tipografia maior e em negrito para se destacar do restante do resumo.
 

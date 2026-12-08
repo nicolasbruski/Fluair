@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { TAX_COMPONENT_CODES } from '../../../shared/tax-components.js';
+import { TAX_CALCULATION_MODES, TAX_COMPONENT_CODES } from '../../../shared/tax-components.js';
 
 const customerId = z.string().uuid('Cliente inválido.');
 
@@ -103,6 +103,25 @@ const draftImageSchema = z
   .strict()
   .nullable();
 
+const draftTaxComponentsSchema = z
+  .array(
+    z
+      .object({
+        code: z.enum(TAX_COMPONENT_CODES),
+        calculationMode: z.enum(TAX_CALCULATION_MODES),
+        rate: z.string().nullable(),
+        sourceUnitAmount: z.string().nullable(),
+        sourceTaxBase: z.string().nullable(),
+        includedInPrice: z.boolean(),
+        sourceLabel: z.string().nullable(),
+        sourceColumn: z.number().int().nullable(),
+        displayOrder: z.number().int().min(0),
+      })
+      .strict(),
+  )
+  .max(TAX_COMPONENT_CODES.length)
+  .optional();
+
 const orderDraftCartItemSchema = z
   .object({
     key: z.string().min(1).max(300),
@@ -113,29 +132,7 @@ const orderDraftCartItemSchema = z
     price: draftMoney,
     taxRate: draftRate.optional(),
     taxes: draftTaxesSchema.optional(),
-    taxComponents: z
-      .array(
-        z
-          .object({
-            code: z.enum(TAX_COMPONENT_CODES),
-            calculationMode: z.enum([
-              'RATE_ON_UNIT_PRICE',
-              'FIXED_SOURCE_UNIT_AMOUNT',
-              'RATE_ON_SOURCE_TAX_BASE',
-              'INCLUDED_IN_PRICE',
-            ]),
-            rate: z.string().nullable(),
-            sourceUnitAmount: z.string().nullable(),
-            sourceTaxBase: z.string().nullable(),
-            includedInPrice: z.boolean(),
-            sourceLabel: z.string().nullable(),
-            sourceColumn: z.number().int().nullable(),
-            displayOrder: z.number().int().min(0),
-          })
-          .strict(),
-      )
-      .max(TAX_COMPONENT_CODES.length)
-      .optional(),
+    taxComponents: draftTaxComponentsSchema,
     selectedTaxCodes: selectedTaxCodesSchema.optional(),
     referencePrice: draftMoney,
     priceEdited: z.boolean(),
@@ -160,6 +157,7 @@ const orderDraftCartItemSchema = z
             cofinsRate: draftRate.optional().default(0),
             ipiRate: draftRate,
             icmsRate: draftRate,
+            taxComponents: draftTaxComponentsSchema,
           })
           .strict(),
       )

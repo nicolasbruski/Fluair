@@ -57,8 +57,8 @@ function privateCommissionsBuild(): Plugin {
           resolve(outputDirectory, 'sistema_comissao_v3.html'),
         ),
         copyFile(
-          resolve(sourceDirectory, 'imagem/Logo.jpg'),
-          resolve(outputDirectory, 'imagem/Logo.jpg'),
+          resolve(sourceDirectory, 'imagem/logo_nova_fluair.jpg'),
+          resolve(outputDirectory, 'imagem/logo_nova_fluair.jpg'),
         ),
       ]);
     },

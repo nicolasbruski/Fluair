@@ -198,7 +198,7 @@ export interface OrderDraftCartItem {
         cofinsRate: number;
         ipiRate: number;
         icmsRate: number;
-        taxComponents?: PriceListTaxComponentSnapshot[];
+        taxComponents?: PriceListTaxComponentSnapshot[] | undefined;
       }>
     | undefined;
   ipiRate?: number | undefined;

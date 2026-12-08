@@ -28,6 +28,28 @@ const config: AppConfig = {
 const customerId = '10000000-0000-4000-8000-000000000001';
 const priceListId = '20000000-0000-4000-8000-000000000001';
 const savedItemId = '30000000-0000-4000-8000-000000000001';
+const draftPriceRange = {
+  list: 'Lista v1',
+  minimumPrice: 12,
+  maximumPrice: 13,
+  pisRate: 0,
+  cofinsRate: 0,
+  ipiRate: 5,
+  icmsRate: 0,
+  taxComponents: [
+    {
+      code: 'IPI',
+      calculationMode: 'RATE_ON_UNIT_PRICE',
+      rate: '5',
+      sourceUnitAmount: null,
+      sourceTaxBase: null,
+      includedInPrice: false,
+      sourceLabel: 'IPI',
+      sourceColumn: null,
+      displayOrder: 1,
+    },
+  ],
+};
 
 function setup(permissions: string[], roleCode: string = ROLE_CODES.calculationOperator) {
   const user: AccessUserRecord = {
@@ -147,6 +169,7 @@ describe('API de fontes do pedido', () => {
                 priceReference: 'UNIT',
                 source: 'Lista v1',
                 sourceVersionId: savedItemId,
+                priceRanges: [draftPriceRange],
                 quantity: 2,
                 image: null,
               },
@@ -159,6 +182,9 @@ describe('API de fontes do pedido', () => {
       expect.objectContaining({ targetCustomerId: priceListId }),
       expect.objectContaining({ id: context.user.id }),
     );
+    expect(context.orders.swapDraft.mock.calls[0]?.[0]).toMatchObject({
+      current: { payload: { cart: [{ priceRanges: [draftPriceRange] }] } },
+    });
   });
 
   it('salva o pedido atual antes de remover o cliente da tela', async () => {
@@ -184,6 +210,7 @@ describe('API de fontes do pedido', () => {
               priceReference: 'UNIT',
               source: 'Lista v1',
               sourceVersionId: savedItemId,
+              priceRanges: [draftPriceRange],
               quantity: 2,
               image: null,
             },
@@ -195,6 +222,9 @@ describe('API de fontes do pedido', () => {
       expect.objectContaining({ customerId }),
       expect.objectContaining({ id: context.user.id }),
     );
+    expect(context.orders.saveDraft.mock.calls[0]?.[0]).toMatchObject({
+      payload: { cart: [{ priceRanges: [draftPriceRange] }] },
+    });
   });
 
   it('exige order.access para consultar listas autorizadas', async () => {

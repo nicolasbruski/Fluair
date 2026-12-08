@@ -123,6 +123,10 @@ test('lista e administra os usuários retornados pela API', async ({ page }) => 
   await expect(screen.getByText('Administradora do Banco')).toBeVisible();
   await expect(screen.getByText('samara@fluair.com.br')).toHaveCount(0);
 
+  const profileColumn = screen.getByRole('columnheader', { name: 'Perfil', exact: true });
+  await expect(profileColumn).toBeVisible();
+  expect((await profileColumn.boundingBox())?.width).toBeGreaterThanOrEqual(210);
+
   const form = screen.locator('#users-create-form');
   await expect(form.getByLabel('Perfil').locator('option')).toHaveText(['Admin', 'Vendedor']);
   await expect(form.getByLabel('Perfil').locator('option')).toHaveCount(2);

@@ -179,8 +179,61 @@ describe('OrderEmailRenderer', () => {
       ],
     });
 
-    expect(rendered.html).toContain('PIS_COFINS 9,25%: R$ 9,25');
+    expect(rendered.html).toContain('PIS/COFINS 9,25%: R$ 9,25');
     expect(rendered.html).toContain('IPI 3,25%: R$ 4,00');
-    expect(rendered.text).toContain('Tributos: PIS_COFINS 9,25%: R$ 9,25 · IPI 3,25%: R$ 4,00');
+    expect(rendered.text).toContain('Tributos: PIS/COFINS 9,25%: R$ 9,25 · IPI 3,25%: R$ 4,00');
+  });
+
+  it('agrupa PIS e COFINS legados em uma unica informacao no e-mail', () => {
+    const rendered = new OrderEmailRenderer().render({
+      number: 'PED-2026-000005',
+      submittedAt: new Date('2026-11-20T12:00:00.000Z'),
+      customer: { code: 'CLI-5', name: 'Cliente', city: null, state: null },
+      creator: { name: 'Ana', email: 'ana@example.com' },
+      note: null,
+      totalQuantity: '1.0000',
+      totalAmount: '109.2500',
+      items: [
+        {
+          code: 'P-5',
+          description: 'Produto com tributos legados',
+          reference: null,
+          quantity: '1.0000',
+          unit: 'UN',
+          negotiatedUnitPrice: '100.0000',
+          finalUnitPrice: '109.2500',
+          taxComponents: [
+            {
+              code: 'PIS',
+              calculationMode: 'RATE_ON_UNIT_PRICE',
+              selected: true,
+              rate: '1.65000000',
+              sourceUnitAmount: null,
+              taxBase: '100.00000000',
+              unitAmount: '1.65000000',
+              includedInPrice: false,
+              displayOrder: 1,
+            },
+            {
+              code: 'COFINS',
+              calculationMode: 'RATE_ON_UNIT_PRICE',
+              selected: true,
+              rate: '7.60000000',
+              sourceUnitAmount: null,
+              taxBase: '100.00000000',
+              unitAmount: '7.60000000',
+              includedInPrice: false,
+              displayOrder: 2,
+            },
+          ],
+          subtotal: '109.2500',
+        },
+      ],
+    });
+
+    expect(rendered.html).toContain('PIS/COFINS 9,25%: R$ 9,25');
+    expect(rendered.text).toContain('Tributos: PIS/COFINS 9,25%: R$ 9,25');
+    expect(rendered.html).not.toContain('PIS 1,65%');
+    expect(rendered.html).not.toContain('COFINS 7,6%');
   });
 });

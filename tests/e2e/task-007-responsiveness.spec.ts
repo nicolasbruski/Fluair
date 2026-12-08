@@ -172,7 +172,9 @@ test('Comissões mantém relatório rolável, filtros, clientes e modais legíve
   await page.route('**/comissoes', (route) =>
     route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: source }),
   );
-  await page.route('**/comissoes/imagem/Logo.jpg', (route) => route.fulfill({ status: 204 }));
+  await page.route('**/comissoes/imagem/logo_nova_fluair.jpg', (route) =>
+    route.fulfill({ path: 'Comissoes/imagem/logo_nova_fluair.jpg' }),
+  );
   await page.route('**/api/v1/commissions/customers', (route) =>
     json(route, {
       data: {

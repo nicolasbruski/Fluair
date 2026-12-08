@@ -93,7 +93,29 @@ function formatDateTime(value: Date): string {
 function taxDescription(item: OrderEmailRenderInput['items'][number]): string {
   const components = item.taxComponents ?? [];
   if (components.length) {
-    return components
+    const pis = components.find((component) => component.code === 'PIS');
+    const cofins = components.find((component) => component.code === 'COFINS');
+    const displayComponents =
+      pis && cofins
+        ? [
+            ...components.filter(
+              (component) => component.code !== 'PIS' && component.code !== 'COFINS',
+            ),
+            {
+              ...pis,
+              code: 'PIS_COFINS' as const,
+              selected: pis.selected || cofins.selected,
+              rate:
+                pis.rate === null && cofins.rate === null
+                  ? null
+                  : String(Number(pis.rate ?? 0) + Number(cofins.rate ?? 0)),
+              unitAmount: String(Number(pis.unitAmount) + Number(cofins.unitAmount)),
+              includedInPrice: pis.includedInPrice && cofins.includedInPrice,
+              displayOrder: Math.min(pis.displayOrder, cofins.displayOrder),
+            },
+          ].sort((left, right) => left.displayOrder - right.displayOrder)
+        : components;
+    return displayComponents
       .map((component) => {
         const rate = component.rate ? ` ${Number(component.rate).toLocaleString('pt-BR')}%` : '';
         const status = !component.selected
@@ -101,7 +123,8 @@ function taxDescription(item: OrderEmailRenderInput['items'][number]): string {
           : component.includedInPrice
             ? `incluído (${formatMoney(component.unitAmount)})`
             : formatMoney(component.unitAmount);
-        return `${component.code}${rate}: ${status}`;
+        const label = component.code === 'PIS_COFINS' ? 'PIS/COFINS' : component.code;
+        return `${label}${rate}: ${status}`;
       })
       .join(' · ');
   }

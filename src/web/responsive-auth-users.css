@@ -133,6 +133,16 @@
   overflow-wrap: anywhere;
 }
 
+@media (min-width: 1025px) {
+  .users-roles-table {
+    table-layout: fixed;
+  }
+
+  .users-roles-table th:first-child {
+    width: 210px;
+  }
+}
+
 @media (max-width: 1024px) {
   .users-layout {
     grid-template-columns: 1fr;
@@ -162,8 +172,7 @@
   }
 
   .nav-logo {
-    width: 54px;
-    height: 54px;
+    width: 110px;
   }
 
   .nav-menu-toggle {
@@ -394,7 +403,6 @@
   }
 
   .login-logo {
-    max-height: 48px;
     margin-bottom: 6px;
   }
 

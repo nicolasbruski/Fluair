@@ -135,10 +135,10 @@ export function createApp({
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(commissionsDirectory, 'sistema_comissao_v3.html'));
   });
-  app.get('/comissoes/imagem/Logo.jpg', async (req, res) => {
+  app.get('/comissoes/imagem/logo_nova_fluair.jpg', async (req, res) => {
     if (!(await requireCommissionPageAccess(req, res))) return;
     res.setHeader('Cache-Control', 'private, max-age=3600');
-    res.sendFile(path.join(commissionsDirectory, 'imagem', 'Logo.jpg'));
+    res.sendFile(path.join(commissionsDirectory, 'imagem', 'logo_nova_fluair.jpg'));
   });
 
   app.use('/api/v1/auth', createAuthRouter(authService, config));
