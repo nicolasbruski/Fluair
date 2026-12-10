@@ -174,6 +174,15 @@ function initializeNavigation(): void {
   const nav = element<HTMLElement>('#app-nav');
   const menu = element<HTMLElement>('#nav-menu');
   const toggle = element<HTMLButtonElement>('#nav-menu-toggle');
+  const logoutButton = element<HTMLButtonElement>('#logout-button');
+  const sessionUser = element<HTMLElement>('.nav .session-user');
+
+  function positionLogoutButton(): void {
+    if (mobileNavigation.matches) toggle.after(logoutButton);
+    else sessionUser.append(logoutButton);
+  }
+
+  positionLogoutButton();
 
   toggle.addEventListener('click', () => {
     const opening = toggle.getAttribute('aria-expanded') !== 'true';
@@ -198,10 +207,11 @@ function initializeNavigation(): void {
     }
     if (event.key !== 'Tab') return;
     const focusable = [
+      logoutButton,
       ...menu.querySelectorAll<HTMLElement>(
         'a:not([hidden]), button:not([hidden]):not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
       ),
-    ].filter((item) => item.getClientRects().length > 0);
+    ].filter((item) => !item.matches(':disabled') && item.getClientRects().length > 0);
     if (focusable.length === 0) return;
     const first = focusable[0];
     const last = focusable.at(-1);
@@ -214,7 +224,10 @@ function initializeNavigation(): void {
     }
   });
 
-  mobileNavigation.addEventListener('change', () => setNavigationOpen(false));
+  mobileNavigation.addEventListener('change', () => {
+    setNavigationOpen(false);
+    positionLogoutButton();
+  });
 }
 
 function showScreen(screen: string): void {

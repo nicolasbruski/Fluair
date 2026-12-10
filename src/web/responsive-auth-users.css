@@ -177,6 +177,7 @@
 
   .nav-menu-toggle {
     display: inline-flex;
+    margin-inline-start: auto;
   }
 
   .nav-menu {
@@ -232,24 +233,24 @@
     width: 100%;
     margin: auto 0 0;
     padding: 14px 0 0;
-    flex-wrap: wrap;
     gap: 8px;
     border-top: 1px solid var(--border);
     background: transparent;
-    white-space: normal;
   }
 
   .nav .session-user-name {
     display: block;
     max-width: none;
     min-width: 0;
-    flex: 1 1 130px;
-    overflow-wrap: anywhere;
+    min-height: 0;
+    flex: 0 1 auto;
+    text-align: center;
   }
 
   .nav .price-visibility-toggle {
     min-height: 44px;
-    flex: 1 1 170px;
+    flex: 0 0 auto;
+    margin-inline-end: auto;
     padding-right: 10px;
   }
 
@@ -258,7 +259,10 @@
   }
 
   .nav #logout-button {
-    min-width: 84px;
+    flex: 0 0 auto;
+    min-width: 44px;
+    min-height: 44px;
+    margin-inline-start: 8px;
   }
 
   .mobile-navigation-open {

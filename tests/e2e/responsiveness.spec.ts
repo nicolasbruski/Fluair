@@ -66,6 +66,57 @@ test.beforeEach(async ({ page }) => {
   await blockExternalAssets(page);
 });
 
+test('posiciona os controles de sessão no menu responsivo', async ({ page }) => {
+  await page.route('**/api/v1/**', (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    if (pathname === '/api/v1/auth/me') return json(route, { data: { user: admin, session } });
+    return json(route, { data: { pending: 0 } });
+  });
+
+  await page.goto('/calculos');
+  const toggle = page.locator('#nav-menu-toggle');
+  const logout = page.getByRole('button', { name: 'Sair', exact: true });
+  await expect(logout).toBeVisible();
+
+  if (page.viewportSize()!.width > 1024) {
+    await expect(toggle).toBeHidden();
+    await expect(page.locator('.session-user').getByRole('button', { name: 'Sair' })).toBeVisible();
+    return;
+  }
+
+  const menuBox = (await toggle.boundingBox())!;
+  const logoutBox = (await logout.boundingBox())!;
+  expect(logoutBox.x).toBeGreaterThan(menuBox.x + menuBox.width);
+  expect(logoutBox.y + logoutBox.height / 2).toBeCloseTo(menuBox.y + menuBox.height / 2, 0);
+
+  await toggle.click();
+  const priceToggle = page.locator('.nav .price-visibility-toggle');
+  const notifications = page.locator('#admin-approvals-notification-button');
+  const name = page.locator('#session-user-name');
+  await expect(name).toHaveText(admin.name);
+  await expect(name).toHaveCSS('text-align', 'center');
+  await expect(notifications).toBeVisible();
+
+  const priceBox = (await priceToggle.boundingBox())!;
+  const notificationsBox = (await notifications.boundingBox())!;
+  const nameBox = (await name.boundingBox())!;
+  const rowCenter = priceBox.y + priceBox.height / 2;
+  expect(notificationsBox.x).toBeGreaterThan(priceBox.x + priceBox.width);
+  const bellRight = notificationsBox.x + notificationsBox.width;
+  expect(nameBox.x - bellRight).toBeCloseTo(8, 0);
+  expect(notificationsBox.y + notificationsBox.height / 2).toBeCloseTo(rowCenter, 0);
+  expect(nameBox.y + nameBox.height / 2).toBeCloseTo(rowCenter, 0);
+  const nameText = await name.evaluate((element) => {
+    const textRange = document.createRange();
+    textRange.selectNodeContents(element);
+    const { x, y, width, height } = textRange.getBoundingClientRect();
+    return { x, width, centerY: y + height / 2 };
+  });
+  expect(Math.abs(nameText.centerY - rowCenter)).toBeLessThanOrEqual(2);
+  if (nameText.width <= nameBox.width) expect(nameText.x - bellRight).toBeCloseTo(8, 0);
+  await assertElementWithinViewport(name);
+});
+
 test('percorre todas as rotas em estado de erro sem falhas de API silenciosas', async ({
   page,
 }, testInfo) => {
